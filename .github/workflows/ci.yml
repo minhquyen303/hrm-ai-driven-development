@@ -41,3 +41,48 @@ jobs:
 
       - name: Run unit tests (Vitest)
         run: npm run test
+
+  backend:
+    name: Backend CI
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: backend
+    services:
+      postgres:
+        image: postgres:17.12-bookworm
+        env:
+          POSTGRES_DB: hrm_local
+          POSTGRES_USER: hrm_local
+          POSTGRES_PASSWORD: ${{ secrets.CI_DB_PASSWORD }}
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U hrm_local -d hrm_local"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+          cache: 'maven'
+          cache-dependency-path: backend/pom.xml
+
+      - name: Build, Unit Tests, Integration Tests, and Verify
+        run: ./mvnw -B -ntp clean verify -Pintegration
+        env:
+          DB_HOST: localhost
+          DB_PORT: 5432
+          DB_NAME: hrm_local
+          DB_USER: hrm_local
+          DB_PASSWORD: ${{ secrets.CI_DB_PASSWORD }}
