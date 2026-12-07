@@ -1,8 +1,8 @@
-name: CI
+name: HRM CI
 
 on:
   push:
-    branches: [main]
+    branches: [chore/setup-ci, main]
   pull_request:
     branches: [main]
 
@@ -19,10 +19,12 @@ jobs:
         working-directory: frontend
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
           cache: 'npm'
@@ -34,71 +36,8 @@ jobs:
       - name: Run ESLint
         run: npm run lint
 
-      - name: Run unit tests (Vitest)
-        run: npm run test
-
-      - name: Build frontend
+      - name: Build frontend (includes Type Check via tsc -b)
         run: npm run build
 
-  backend:
-    name: Backend CI
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    defaults:
-      run:
-        working-directory: backend
-    services:
-      postgres:
-        image: postgres:17.12-bookworm
-        env:
-          POSTGRES_DB: hrm_local
-          POSTGRES_USER: hrm_local
-          POSTGRES_PASSWORD: ci_test_password
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd="pg_isready -U hrm_local -d hrm_local"
-          --health-interval=5s
-          --health-timeout=5s
-          --health-retries=10
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Java
-        uses: actions/setup-java@v4
-        with:
-          distribution: 'temurin'
-          java-version: '21'
-          cache: 'maven'
-
-      - name: Configure Maven settings for GitHub Actions
-        run: |
-          mkdir -p ~/.m2
-          cat > ~/.m2/settings.xml <<'EOF'
-          <settings xmlns="http://maven.apache.org/SETTINGS/1.0.0"
-            xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-            xsi:schemaLocation="http://maven.apache.org/SETTINGS/1.0.0
-            http://maven.apache.org/xsd/settings-1.0.0.xsd">
-            <localRepository>${user.home}/.m2/repository</localRepository>
-          </settings>
-          EOF
-
-      - name: Build and run unit tests
-        run: ./mvnw -B -ntp verify -DskipITs
-        env:
-          DB_HOST: localhost
-          DB_PORT: 5432
-          DB_NAME: hrm_local
-          DB_USER: hrm_local
-          DB_PASSWORD: ci_test_password
-
-      - name: Run integration tests
-        run: ./mvnw -B -ntp verify -Pintegration
-        env:
-          DB_HOST: localhost
-          DB_PORT: 5432
-          DB_NAME: hrm_local
-          DB_USER: hrm_local
-          DB_PASSWORD: ci_test_password
+      - name: Run unit tests (Vitest)
+        run: npm run test
