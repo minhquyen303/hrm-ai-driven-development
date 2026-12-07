@@ -1,0 +1,38 @@
+openapi: 3.0.3
+info:
+  title: HRM Skeleton Health API
+  version: 1.0.0
+  description: SKEL-REQ-04 / SKEL-DES-API. No business endpoints or authentication flows.
+paths:
+  /api/health:
+    get:
+      operationId: getApplicationHealth
+      summary: Application and database readiness without internal details
+      security: []
+      responses:
+        '200':
+          description: Application and dependencies are ready
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthStatus'
+              example:
+                status: UP
+        '503':
+          description: Application dependencies are not ready
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthStatus'
+              example:
+                status: DOWN
+components:
+  schemas:
+    HealthStatus:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [UP, DOWN]
