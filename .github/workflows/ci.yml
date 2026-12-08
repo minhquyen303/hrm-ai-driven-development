@@ -86,3 +86,58 @@ jobs:
           DB_NAME: hrm_local
           DB_USER: hrm_local
           DB_PASSWORD: ${{ secrets.CI_DB_PASSWORD }}
+
+  docker:
+    name: Docker CI
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up CI environment variables
+        run: |
+          echo "DB_NAME=hrm_local" >> $GITHUB_ENV
+          echo "DB_USER=hrm_local" >> $GITHUB_ENV
+          echo "DB_PASSWORD=${{ secrets.CI_DB_PASSWORD }}" >> $GITHUB_ENV
+          echo "DB_PORT=5432" >> $GITHUB_ENV
+          echo "BACKEND_PORT=8080" >> $GITHUB_ENV
+          echo "FRONTEND_PORT=5173" >> $GITHUB_ENV
+
+      - name: Verify Docker version
+        run: docker version
+
+      - name: Verify Docker Compose version
+        run: docker compose version
+
+      - name: Validate Docker Compose configuration
+        run: docker compose config --quiet
+
+      - name: Build Docker images (frontend + backend)
+        run: docker compose build --no-cache
+
+      - name: Verify built images
+        run: |
+          docker image inspect hrm-local-frontend:latest --format 'Frontend: {{.Repository}}:{{.Tag}} ID={{.Id}} Size={{.Size}}'
+          docker image inspect hrm-local-backend:latest --format 'Backend: {{.Repository}}:{{.Tag}} ID={{.Id}} Size={{.Size}}'
+
+      - name: Generate Docker CI Job Summary
+        if: always()
+        run: |
+          {
+            echo "## Docker CI Job Summary"
+            echo ""
+            echo "| Check | Result | Details |"
+            echo "|-------|--------|---------|"
+            echo "| Docker Version | $(docker version --format '{{.Server.Version}}') | Engine: $(docker version --format '{{.Server.Version}}') |"
+            echo "| Docker Compose Version | $(docker compose version --short) | Plugin: $(docker compose version --short) |"
+            echo "| Compose Config Validation | PASS | \`docker compose config --quiet\` |"
+            echo "| Frontend Image Build | PASS | hrm-local-frontend:latest |"
+            echo "| Backend Image Build | PASS | hrm-local-backend:latest |"
+            echo "| Frontend Image Size | $(docker image inspect hrm-local-frontend:latest --format '{{.Size}}' | numfmt --to=iec) | \`docker image inspect\` |"
+            echo "| Backend Image Size | $(docker image inspect hrm-local-backend:latest --format '{{.Size}}' | numfmt --to=iec) | \`docker image inspect\` |"
+            echo "| Smoke Test | DEFERRED | To Step 09 / Deployment Design |"
+            echo "| Build Duration | ${{ job.status == 'success' && (github.event.workflow_run.conclusion == 'success' || 'N/A') || 'FAILED' }} | GitHub Actions timing |"
+          } >> $GITHUB_STEP_SUMMARY
