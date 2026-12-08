@@ -11,7 +11,6 @@ const labels: Record<Connection, string> = {
 export function HomePage() {
   const [connection, setConnection] = useState<Connection>('checking')
   const [attempt, setAttempt] = useState(0)
-  const lintErrorTrigger = 'unused-variable-for-lint-test'
 
   useEffect(() => {
     const controller = new AbortController()
