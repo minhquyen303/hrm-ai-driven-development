@@ -25,4 +25,9 @@ describe('HomePage', () => {
     expect(await within(card).findByText('Backend Connected')).toBeInTheDocument()
     vi.unstubAllGlobals()
   })
+
+  // TC-CI-05: Intentional test failure for CI validation
+  it('fails intentionally for CI validation', () => {
+    expect(true).toBe(false)
+  })
 })
