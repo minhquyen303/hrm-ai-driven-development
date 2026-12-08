@@ -8,3 +8,4 @@ createRoot(document.getElementById('root')!).render(
   <StrictMode><RouterProvider router={router} /></StrictMode>,
 )
 console.log('test');
+const x: NonExistentType = 1;
