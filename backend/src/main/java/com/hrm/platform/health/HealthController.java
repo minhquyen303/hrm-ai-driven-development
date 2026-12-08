@@ -17,7 +17,6 @@ public class HealthController {
     @GetMapping("/api/health")
     public ResponseEntity<HealthResponse> health() {
         boolean ready = Status.UP.equals(healthEndpoint.health().getStatus());
-        invalid syntax;
         return ResponseEntity.status(ready ? 200 : 503)
                 .body(new HealthResponse(ready ? "UP" : "DOWN"));
     }
