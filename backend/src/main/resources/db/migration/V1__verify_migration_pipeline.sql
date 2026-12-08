@@ -1,2 +1,2 @@
 -- SKEL-REQ-03: Exercise Flyway without creating HRM business tables.
-SELECT 1;
+INVALID SQL STATEMENT;
