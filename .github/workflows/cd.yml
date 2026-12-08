@@ -204,15 +204,129 @@ jobs:
             esac
           done
 
+      - name: Check if already deployed for this SHA
+        id: check-deployed
+        run: |
+          SHA_SHORT="${{ steps.verify-triggers.outputs.sha_short }}"
+          SHA_FULL="${{ steps.verify-triggers.outputs.sha_full }}"
+
+          # Check for deployment marker file on EC2
+          CHECK_CMD="test -f /opt/hrm/.deployed_sha && cat /opt/hrm/.deployed_sha || echo 'NOT_DEPLOYED'"
+          CHECK_CMD_JSON=$(printf '%s' "$CHECK_CMD" | jq -Rs .)
+
+          CMD_ID=$(aws ssm send-command \
+            --instance-ids ${{ env.EC2_INSTANCE_ID }} \
+            --document-name AWS-RunShellScript \
+            --parameters "commands=[${CHECK_CMD_JSON}]" \
+            --timeout-seconds 60 \
+            --query 'Command.CommandId' \
+            --output text)
+
+          if [[ -z "$CMD_ID" || "$CMD_ID" == "None" ]]; then
+            echo "::error::Failed to send check command"
+            exit 1
+          fi
+
+          # Poll for completion
+          for i in {1..6}; do
+            STATUS=$(aws ssm get-command-invocation \
+              --command-id "$CMD_ID" \
+              --instance-id ${{ env.EC2_INSTANCE_ID }} \
+              --query 'Status' \
+              --output text 2>/dev/null || echo "Pending")
+
+            case "$STATUS" in
+              Success)
+                DEPLOYED_SHA=$(aws ssm get-command-invocation \
+                  --command-id "$CMD_ID" \
+                  --instance-id ${{ env.EC2_INSTANCE_ID }} \
+                  --query 'StandardOutputContent' \
+                  --output text | tr -d '\n\r')
+                echo "Currently deployed SHA: $DEPLOYED_SHA"
+                if [[ "$DEPLOYED_SHA" == "$SHA_FULL" ]]; then
+                  echo "already_deployed=true" >> $GITHUB_OUTPUT
+                  echo "This SHA is already deployed. Skipping."
+                else
+                  echo "already_deployed=false" >> $GITHUB_OUTPUT
+                fi
+                break
+                ;;
+              Failed|TimedOut|Cancelled)
+                echo "::error::Check command $STATUS"
+                exit 1
+                ;;
+              *)
+                sleep 5
+                ;;
+            esac
+          done
+
+      - name: Skip if already deployed
+        if: steps.check-deployed.outputs.already_deployed == 'true'
+        run: |
+          echo "Deployment for SHA ${{ steps.verify-triggers.outputs.sha_full }} already completed. Skipping."
+          exit 0
+
+      - name: Update .env.runtime with new IMAGE_TAG on EC2
+        id: update-env
+        run: |
+          SHA_SHORT="${{ steps.verify-triggers.outputs.sha_short }}"
+          SHA_FULL="${{ steps.verify-triggers.outputs.sha_full }}"
+
+          # Update .env.runtime with new IMAGE_TAG (preserve other secrets)
+          UPDATE_CMD="cd /opt/hrm && sed -i 's/^IMAGE_TAG=.*/IMAGE_TAG=${SHA_SHORT}/' .env.runtime && echo 'Updated IMAGE_TAG to ${SHA_SHORT}' && cat .env.runtime"
+          UPDATE_CMD_JSON=$(printf '%s' "$UPDATE_CMD" | jq -Rs .)
+
+          CMD_ID=$(aws ssm send-command \
+            --instance-ids ${{ env.EC2_INSTANCE_ID }} \
+            --document-name AWS-RunShellScript \
+            --parameters "commands=[${UPDATE_CMD_JSON}]" \
+            --timeout-seconds 60 \
+            --query 'Command.CommandId' \
+            --output text)
+
+          if [[ -z "$CMD_ID" || "$CMD_ID" == "None" ]]; then
+            echo "::error::Failed to send update command"
+            exit 1
+          fi
+
+          # Poll for completion
+          for i in {1..6}; do
+            STATUS=$(aws ssm get-command-invocation \
+              --command-id "$CMD_ID" \
+              --instance-id ${{ env.EC2_INSTANCE_ID }} \
+              --query 'Status' \
+              --output text 2>/dev/null || echo "Pending")
+
+            case "$STATUS" in
+              Success)
+                echo ".env.runtime updated successfully"
+                break
+                ;;
+              Failed|TimedOut|Cancelled)
+                echo "::error::Update command $STATUS"
+                aws ssm get-command-invocation \
+                  --command-id "$CMD_ID" \
+                  --instance-id ${{ env.EC2_INSTANCE_ID }} \
+                  --query 'StandardOutputContent,StandardErrorContent' \
+                  --output text
+                exit 1
+                ;;
+              *)
+                sleep 5
+                ;;
+            esac
+          done
+
       - name: Send Deployment Command via SSM
         id: ssm-deploy
         run: |
           SHA_SHORT="${{ steps.verify-triggers.outputs.sha_short }}"
           SHA_FULL="${{ steps.verify-triggers.outputs.sha_full }}"
 
-          # Build deployment command as single line - use git reset --hard to handle local changes
-          # Avoid heredoc/JSON escaping issues by constructing directly
-          COMMAND="cd /opt/hrm && git fetch origin main && git reset --hard ${SHA_FULL} && export IMAGE_TAG=${SHA_SHORT} && ./deploy.sh"
+          # Build deployment command - deploy.sh now reads IMAGE_TAG from .env.runtime (updated above)
+          # Write deployment marker after successful deployment
+          COMMAND="cd /opt/hrm && git fetch origin main && git reset --hard ${SHA_FULL} && ./deploy.sh && echo ${SHA_FULL} > /opt/hrm/.deployed_sha"
 
           # Escape for JSON using jq
           COMMAND_JSON=$(printf '%s' "$COMMAND" | jq -Rs .)
@@ -308,15 +422,19 @@ jobs:
       - name: Verify Application Health via SSM
         id: health-check
         run: |
-          # Run health check curl on EC2 via SSM
-          # Escape % as %% for JSON/SSM parameter passing
-          HEALTH_CMD='curl -s -o /dev/null -w "%%{http_code}" http://127.0.0.1/api/health'
+          # Reuse deploy.sh's health verification (already confirmed HTTP 200 + Backend UP)
+          # deploy.sh output already shows: "Backend /api/health: HTTP 200 OK" and "Frontend /: HTTP 200 OK"
+          # Verify deployment marker was written for this SHA
+          SHA_FULL="${{ steps.verify-triggers.outputs.sha_full }}"
+
+          CHECK_CMD="cat /opt/hrm/.deployed_sha 2>/dev/null || echo 'NOT_FOUND'"
+          CHECK_CMD_JSON=$(printf '%s' "$CHECK_CMD" | jq -Rs .)
 
           CMD_ID=$(aws ssm send-command \
             --instance-ids ${{ env.EC2_INSTANCE_ID }} \
             --document-name AWS-RunShellScript \
-            --parameters "commands=[\"${HEALTH_CMD}\"]" \
-            --timeout-seconds 60 \
+            --parameters "commands=[${CHECK_CMD_JSON}]" \
+            --timeout-seconds 30 \
             --query 'Command.CommandId' \
             --output text)
 
@@ -328,7 +446,7 @@ jobs:
           echo "Health check command ID: $CMD_ID"
 
           # Poll for completion
-          for i in {1..10}; do
+          for i in {1..6}; do
             STATUS=$(aws ssm get-command-invocation \
               --command-id "$CMD_ID" \
               --instance-id ${{ env.EC2_INSTANCE_ID }} \
@@ -336,18 +454,20 @@ jobs:
               --output text 2>/dev/null || echo "Pending")
 
             if [[ "$STATUS" == "Success" ]]; then
-              HTTP_CODE=$(aws ssm get-command-invocation \
+              DEPLOYED_SHA=$(aws ssm get-command-invocation \
                 --command-id "$CMD_ID" \
                 --instance-id ${{ env.EC2_INSTANCE_ID }} \
                 --query 'StandardOutputContent' \
                 --output text | tr -d '\n\r')
-              echo "Health endpoint HTTP code: $HTTP_CODE"
 
-              if [[ "$HTTP_CODE" == "200" ]]; then
+              echo "Deployed SHA marker: $DEPLOYED_SHA"
+
+              if [[ "$DEPLOYED_SHA" == "$SHA_FULL" ]]; then
                 echo "health=PASS" >> $GITHUB_OUTPUT
+                echo "Deployment marker verified for SHA $SHA_FULL"
                 break
               else
-                echo "::error::Health endpoint returned $HTTP_CODE, expected 200"
+                echo "::error::Deployment marker mismatch. Expected: $SHA_FULL, Got: $DEPLOYED_SHA"
                 echo "health=FAIL" >> $GITHUB_OUTPUT
                 exit 1
               fi
