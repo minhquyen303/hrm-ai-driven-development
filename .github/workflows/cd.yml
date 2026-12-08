@@ -146,6 +146,64 @@ jobs:
           echo "fe_digest=$FE_EXISTS" >> $GITHUB_OUTPUT
           echo "be_digest=$BE_EXISTS" >> $GITHUB_OUTPUT
 
+      - name: Install AWS CLI on EC2 (if needed)
+        id: install-awscli
+        run: |
+          # Install AWS CLI v2 on EC2 instance (AL2023 uses dnf)
+          INSTALL_CMD="if ! command -v aws &> /dev/null; then echo 'Installing AWS CLI...'; dnf install -y awscli; else echo 'AWS CLI already installed'; fi"
+          INSTALL_CMD_JSON=$(printf '%s' "$INSTALL_CMD" | jq -Rs .)
+
+          echo "Installing AWS CLI on ${{ env.EC2_INSTANCE_ID }}"
+
+          CMD_ID=$(aws ssm send-command \
+            --instance-ids ${{ env.EC2_INSTANCE_ID }} \
+            --document-name AWS-RunShellScript \
+            --parameters "commands=[${INSTALL_CMD_JSON}]" \
+            --timeout-seconds 120 \
+            --query 'Command.CommandId' \
+            --output text)
+
+          if [[ -z "$CMD_ID" || "$CMD_ID" == "None" ]]; then
+            echo "::error::Failed to send AWS CLI install command"
+            exit 1
+          fi
+
+          echo "Install command ID: $CMD_ID"
+
+          # Poll for completion
+          for i in {1..12}; do
+            STATUS=$(aws ssm get-command-invocation \
+              --command-id "$CMD_ID" \
+              --instance-id ${{ env.EC2_INSTANCE_ID }} \
+              --query 'Status' \
+              --output text 2>/dev/null || echo "Pending")
+
+            echo "Install attempt $i/12: Status = $STATUS"
+
+            case "$STATUS" in
+              Success)
+                echo "AWS CLI installed successfully"
+                break
+                ;;
+              Failed|TimedOut|Cancelled)
+                echo "::error::AWS CLI install $STATUS"
+                aws ssm get-command-invocation \
+                  --command-id "$CMD_ID" \
+                  --instance-id ${{ env.EC2_INSTANCE_ID }} \
+                  --query 'StandardOutputContent,StandardErrorContent' \
+                  --output text
+                exit 1
+                ;;
+              InProgress|Pending|Delayed)
+                sleep 10
+                ;;
+              *)
+                echo "Unknown status: $STATUS"
+                sleep 10
+                ;;
+            esac
+          done
+
       - name: Send Deployment Command via SSM
         id: ssm-deploy
         run: |
