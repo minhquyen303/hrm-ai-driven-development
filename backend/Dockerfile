@@ -6,7 +6,7 @@ COPY .mvn/ .mvn/
 COPY mvnw pom.xml ./
 RUN chmod +x mvnw
 COPY src/ src/
-RUN ./mvnw -B -ntp verify
+RUN ./mvnw -B -ntp invalid-goal
 
 FROM eclipse-temurin:21-jre-jammy
 WORKDIR /app
