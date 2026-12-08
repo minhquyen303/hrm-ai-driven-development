@@ -309,7 +309,8 @@ jobs:
         id: health-check
         run: |
           # Run health check curl on EC2 via SSM
-          HEALTH_CMD='curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1/api/health'
+          # Escape % as %% for JSON/SSM parameter passing
+          HEALTH_CMD='curl -s -o /dev/null -w "%%{http_code}" http://127.0.0.1/api/health'
 
           CMD_ID=$(aws ssm send-command \
             --instance-ids ${{ env.EC2_INSTANCE_ID }} \
