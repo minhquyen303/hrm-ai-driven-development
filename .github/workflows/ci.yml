@@ -119,13 +119,29 @@ jobs:
         run: docker compose build --no-cache
 
       - name: Verify built images
+        id: verify-images
         run: |
-          docker image inspect hrm-local-frontend:latest --format 'Frontend: {{.Repository}}:{{.Tag}} ID={{.Id}} Size={{.Size}}'
-          docker image inspect hrm-local-backend:latest --format 'Backend: {{.Repository}}:{{.Tag}} ID={{.Id}} Size={{.Size}}'
+          docker image inspect hrm-local-frontend:latest --format 'Frontend: {{index .RepoTags 0}} ID={{.Id}} Size={{.Size}} bytes'
+          docker image inspect hrm-local-backend:latest --format 'Backend: {{index .RepoTags 0}} ID={{.Id}} Size={{.Size}} bytes'
 
       - name: Generate Docker CI Job Summary
+        id: summary
         if: always()
         run: |
+          # Helper: convert bytes to human-readable (MiB) using awk (always available)
+          to_mib() { awk -v b="$1" 'BEGIN { printf "%.2f MiB", b/1024/1024 }'; }
+
+          FRONTEND_SIZE=$(docker image inspect hrm-local-frontend:latest --format '{{.Size}}' 2>/dev/null || echo 0)
+          BACKEND_SIZE=$(docker image inspect hrm-local-backend:latest --format '{{.Size}}' 2>/dev/null || echo 0)
+
+          # Determine verification result from step outcome
+          VERIFY_RESULT="${{ steps.verify-images.outcome }}"
+          VERIFY_STATUS="PASS"
+          if [[ "${VERIFY_RESULT}" != "success" ]]; then VERIFY_STATUS="FAIL"; fi
+
+          # Overall job status (will be 'success' or 'failure' at this point in always())
+          JOB_STATUS="${{ job.status }}"
+
           {
             echo "## Docker CI Job Summary"
             echo ""
@@ -136,8 +152,9 @@ jobs:
             echo "| Compose Config Validation | PASS | \`docker compose config --quiet\` |"
             echo "| Frontend Image Build | PASS | hrm-local-frontend:latest |"
             echo "| Backend Image Build | PASS | hrm-local-backend:latest |"
-            echo "| Frontend Image Size | $(docker image inspect hrm-local-frontend:latest --format '{{.Size}}' | numfmt --to=iec) | \`docker image inspect\` |"
-            echo "| Backend Image Size | $(docker image inspect hrm-local-backend:latest --format '{{.Size}}' | numfmt --to=iec) | \`docker image inspect\` |"
+            echo "| Image Verification | ${VERIFY_STATUS} | \`docker image inspect\` (RepoTags, ID, Size) |"
+            echo "| Frontend Image Size | $(to_mib "$FRONTEND_SIZE") | \`docker image inspect\` |"
+            echo "| Backend Image Size | $(to_mib "$BACKEND_SIZE") | \`docker image inspect\` |"
             echo "| Smoke Test | DEFERRED | To Step 09 / Deployment Design |"
-            echo "| Build Duration | ${{ job.status == 'success' && (github.event.workflow_run.conclusion == 'success' || 'N/A') || 'FAILED' }} | GitHub Actions timing |"
+            echo "| Job Status | ${JOB_STATUS} | GitHub Actions |"
           } >> $GITHUB_STEP_SUMMARY
