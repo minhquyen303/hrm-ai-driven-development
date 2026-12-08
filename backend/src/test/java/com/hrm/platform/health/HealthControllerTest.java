@@ -47,10 +47,4 @@ class HealthControllerTest {
         mvc.perform(head("/api/health")).andExpect(status().isForbidden());
         mvc.perform(options("/api/health")).andExpect(status().isForbidden());
     }
-
-    // TC-CI-06: Intentional test failure for CI validation
-    @Test
-    void failsIntentionallyForCIValidation() {
-        org.junit.jupiter.api.Assertions.assertTrue(false, "Intentional failure for TC-CI-06");
-    }
 }
