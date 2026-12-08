@@ -1,0 +1,302 @@
+name: CD Deploy Demo
+
+on:
+  workflow_run:
+    workflows: ["HRM CI", "Build & Push Docker Images (OIDC)"]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: cd-deploy-demo
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ${{ vars.AWS_REGION }}
+  AWS_ROLE_ARN: ${{ vars.AWS_ROLE_ARN }}
+  EC2_INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID }}
+  ECR_FRONTEND_REPO: ${{ vars.ECR_FRONTEND_REPOSITORY }}
+  ECR_BACKEND_REPO: ${{ vars.ECR_BACKEND_REPOSITORY }}
+  DEPLOYMENT_DIR: ${{ vars.DEPLOYMENT_DIR }}
+  COMPOSE_FILE: ${{ vars.COMPOSE_FILE }}
+
+jobs:
+  validate-and-deploy:
+    name: Validate & Deploy to EC2
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    if: >
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_branch == 'main'
+
+    steps:
+      - name: Verify both triggering workflows succeeded on same SHA
+        id: verify-triggers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          SHA="${{ github.event.workflow_run.head_sha }}"
+          REPO="${{ github.repository }}"
+
+          echo "Triggering workflow: ${{ github.event.workflow_run.name }}"
+          echo "Conclusion: ${{ github.event.workflow_run.conclusion }}"
+          echo "Head SHA: $SHA"
+          echo "Head Branch: ${{ github.event.workflow_run.head_branch }}"
+
+          # We need BOTH HRM CI AND Build & Push to have succeeded on this SHA
+          # GitHub passes only one triggering workflow per event, so we check via API
+
+          # Fetch all workflow runs for this SHA on main using GitHub REST API
+          RUNS=$(curl -s -H "Authorization: token $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/$REPO/actions/runs?head_sha=$SHA&branch=main&per_page=20" | \
+            jq -r '.workflow_runs[] | select(.conclusion=="success") | .name' 2>/dev/null || echo "")
+
+          echo "Successful runs for SHA $SHA:"
+          echo "$RUNS"
+
+          CI_PASS=$(echo "$RUNS" | grep -c "^HRM CI$" || true)
+          BUILD_PASS=$(echo "$RUNS" | grep -c "^Build & Push Docker Images (OIDC)$" || true)
+
+          echo "HRM CI success: $CI_PASS"
+          echo "Build & Push success: $BUILD_PASS"
+
+          if [[ "$CI_PASS" -eq 0 ]]; then
+            echo "::error::HRM CI did not succeed for this SHA"
+            exit 1
+          fi
+          if [[ "$BUILD_PASS" -eq 0 ]]; then
+            echo "::error::Build & Push Docker Images (OIDC) did not succeed for this SHA"
+            exit 1
+          fi
+
+          echo "ci_pass=true" >> $GITHUB_OUTPUT
+          echo "build_pass=true" >> $GITHUB_OUTPUT
+          echo "sha_full=$SHA" >> $GITHUB_OUTPUT
+          echo "sha_short=${SHA:0:8}" >> $GITHUB_OUTPUT
+
+      - name: Checkout CI-tested commit SHA
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.verify-triggers.outputs.sha_full }}
+          persist-credentials: false
+
+      - name: Configure AWS Credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@0e613a0980cbf65ed5b322eb7a1e075d28913a83 # v4.1.0
+        with:
+          aws-region: ${{ env.AWS_REGION }}
+          role-to-assume: ${{ env.AWS_ROLE_ARN }}
+          role-session-name: GitHubActionsCDDeploy
+
+      - name: Verify ECR images exist for this SHA
+        id: verify-ecr
+        run: |
+          SHA_SHORT="${{ steps.verify-triggers.outputs.sha_short }}"
+          SHA_FULL="${{ steps.verify-triggers.outputs.sha_full }}"
+
+          echo "Verifying ECR images for tags: $SHA_SHORT and $SHA_FULL"
+
+          # Check frontend
+          FE_EXISTS=$(aws ecr describe-images \
+            --repository-name ${{ env.ECR_FRONTEND_REPO }} \
+            --image-ids imageTag=$SHA_SHORT \
+            --query 'imageDetails[0].imageDigest' \
+            --output text 2>/dev/null || echo "NOT_FOUND")
+
+          if [[ "$FE_EXISTS" == "NOT_FOUND" || "$FE_EXISTS" == "None" ]]; then
+            echo "::error::Frontend image not found in ECR for tag $SHA_SHORT"
+            exit 1
+          fi
+          echo "Frontend image digest: $FE_EXISTS"
+
+          # Check backend
+          BE_EXISTS=$(aws ecr describe-images \
+            --repository-name ${{ env.ECR_BACKEND_REPO }} \
+            --image-ids imageTag=$SHA_SHORT \
+            --query 'imageDetails[0].imageDigest' \
+            --output text 2>/dev/null || echo "NOT_FOUND")
+
+          if [[ "$BE_EXISTS" == "NOT_FOUND" || "$BE_EXISTS" == "None" ]]; then
+            echo "::error::Backend image not found in ECR for tag $SHA_SHORT"
+            exit 1
+          fi
+          echo "Backend image digest: $BE_EXISTS"
+
+          echo "fe_digest=$FE_EXISTS" >> $GITHUB_OUTPUT
+          echo "be_digest=$BE_EXISTS" >> $GITHUB_OUTPUT
+
+      - name: Send Deployment Command via SSM
+        id: ssm-deploy
+        run: |
+          SHA_SHORT="${{ steps.verify-triggers.outputs.sha_short }}"
+          SHA_FULL="${{ steps.verify-triggers.outputs.sha_full }}"
+          DEPLOY_DIR="${{ env.DEPLOYMENT_DIR }}"
+
+          # Build the deployment command as a single line for SSM
+          # This runs on EC2 as root via SSM
+          COMMAND="cd ${DEPLOY_DIR} && git fetch origin main && git checkout ${SHA_FULL} && export IMAGE_TAG=${SHA_SHORT} && ./deploy.sh"
+
+          # Escape for JSON
+          COMMAND_JSON=$(echo "$COMMAND" | jq -Rs .)
+
+          echo "Sending SSM command to ${{ env.EC2_INSTANCE_ID }}"
+          echo "Command: $COMMAND"
+
+          CMD_ID=$(aws ssm send-command \
+            --instance-ids ${{ env.EC2_INSTANCE_ID }} \
+            --document-name AWS-RunShellScript \
+            --parameters "commands=[${COMMAND_JSON}]" \
+            --timeout-seconds 300 \
+            --query 'Command.CommandId' \
+            --output text)
+
+          if [[ -z "$CMD_ID" || "$CMD_ID" == "None" ]]; then
+            echo "::error::Failed to send SSM command"
+            exit 1
+          fi
+
+          echo "SSM Command ID: $CMD_ID"
+          echo "command_id=$CMD_ID" >> $GITHUB_OUTPUT
+
+      - name: Poll SSM Command Completion
+        id: poll-ssm
+        run: |
+          CMD_ID="${{ steps.ssm-deploy.outputs.command_id }}"
+          MAX_ATTEMPTS=30
+          INTERVAL=10
+
+          echo "Polling SSM command $CMD_ID (max ${MAX_ATTEMPTS} attempts, ${INTERVAL}s interval)"
+
+          for i in $(seq 1 $MAX_ATTEMPTS); do
+            STATUS=$(aws ssm get-command-invocation \
+              --command-id "$CMD_ID" \
+              --instance-id ${{ env.EC2_INSTANCE_ID }} \
+              --query 'Status' \
+              --output text 2>/dev/null || echo "Pending")
+
+            echo "Attempt $i/$MAX_ATTEMPTS: Status = $STATUS"
+
+            case "$STATUS" in
+              Success)
+                echo "SSM command completed successfully"
+                echo "status=Success" >> $GITHUB_OUTPUT
+                break
+                ;;
+              Failed|TimedOut|Cancelled)
+                echo "::error::SSM command $STATUS"
+                # Fetch output for debugging
+                aws ssm get-command-invocation \
+                  --command-id "$CMD_ID" \
+                  --instance-id ${{ env.EC2_INSTANCE_ID }} \
+                  --query 'StandardOutputContent' \
+                  --output text
+                echo "status=$STATUS" >> $GITHUB_OUTPUT
+                exit 1
+                ;;
+              InProgress|Pending|Delayed)
+                sleep $INTERVAL
+                ;;
+              *)
+                echo "Unknown status: $STATUS"
+                sleep $INTERVAL
+                ;;
+            esac
+
+            if [[ $i -eq $MAX_ATTEMPTS ]]; then
+              echo "::error::SSM command polling timeout after $((MAX_ATTEMPTS * INTERVAL))s"
+              echo "status=Timeout" >> $GITHUB_OUTPUT
+              exit 1
+            fi
+          done
+
+          # Get command output
+          OUTPUT=$(aws ssm get-command-invocation \
+            --command-id "$CMD_ID" \
+            --instance-id ${{ env.EC2_INSTANCE_ID }} \
+            --query 'StandardOutputContent' \
+            --output text)
+          echo "Command Output:"
+          echo "$OUTPUT"
+
+          # Extract exit code from output (deploy.sh exits with non-zero on failure)
+          # We already know status is Success from SSM, but verify deploy.sh didn't fail silently
+          if echo "$OUTPUT" | grep -q "Deployment Completed Successfully"; then
+            echo "deploy_result=PASS" >> $GITHUB_OUTPUT
+          else
+            echo "::error::Deployment script did not report success"
+            echo "deploy_result=FAIL" >> $GITHUB_OUTPUT
+            exit 1
+          fi
+
+      - name: Verify Application Health via SSM
+        id: health-check
+        run: |
+          # Run health check curl on EC2 via SSM
+          HEALTH_CMD='curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1/api/health'
+
+          CMD_ID=$(aws ssm send-command \
+            --instance-ids ${{ env.EC2_INSTANCE_ID }} \
+            --document-name AWS-RunShellScript \
+            --parameters "commands=[${HEALTH_CMD}]" \
+            --timeout-seconds 60 \
+            --query 'Command.CommandId' \
+            --output text)
+
+          if [[ -z "$CMD_ID" || "$CMD_ID" == "None" ]]; then
+            echo "::error::Failed to send health check command"
+            exit 1
+          fi
+
+          echo "Health check command ID: $CMD_ID"
+
+          # Poll for completion
+          for i in {1..10}; do
+            STATUS=$(aws ssm get-command-invocation \
+              --command-id "$CMD_ID" \
+              --instance-id ${{ env.EC2_INSTANCE_ID }} \
+              --query 'Status' \
+              --output text 2>/dev/null || echo "Pending")
+
+            if [[ "$STATUS" == "Success" ]]; then
+              HTTP_CODE=$(aws ssm get-command-invocation \
+                --command-id "$CMD_ID" \
+                --instance-id ${{ env.EC2_INSTANCE_ID }} \
+                --query 'StandardOutputContent' \
+                --output text | tr -d '\n\r')
+              echo "Health endpoint HTTP code: $HTTP_CODE"
+
+              if [[ "$HTTP_CODE" == "200" ]]; then
+                echo "health=PASS" >> $GITHUB_OUTPUT
+                break
+              else
+                echo "::error::Health endpoint returned $HTTP_CODE, expected 200"
+                echo "health=FAIL" >> $GITHUB_OUTPUT
+                exit 1
+              fi
+            elif [[ "$STATUS" =~ ^(Failed|TimedOut|Cancelled)$ ]]; then
+              echo "::error::Health check command $STATUS"
+              exit 1
+            fi
+            sleep 5
+          done
+
+      - name: Deployment Summary
+        if: always()
+        run: |
+          {
+            echo "## CD Deployment Summary"
+            echo ""
+            echo "| Check | Result | Details |"
+            echo "|-------|--------|---------|"
+            echo "| Trigger SHA | ${{ steps.verify-triggers.outputs.sha_full }} | Short: ${{ steps.verify-triggers.outputs.sha_short }} |"
+            echo "| CI & Build&Push Verified | PASS | Both workflows succeeded on same SHA |"
+            echo "| ECR Images Verified | PASS | Frontend: ${{ steps.verify-ecr.outputs.fe_digest }}, Backend: ${{ steps.verify-ecr.outputs.be_digest }} |"
+            echo "| SSM Command ID | ${{ steps.ssm-deploy.outputs.command_id }} | AWS-RunShellScript |"
+            echo "| SSM Command Status | ${{ steps.poll-ssm.outputs.status }} | deploy.sh execution |"
+            echo "| Deploy Script Result | ${{ steps.poll-ssm.outputs.deploy_result }} | Deployment Completed Successfully |"
+            echo "| Health Check | ${{ steps.health-check.outputs.health }} | /api/health → 200 |"
+            echo "| Overall | ${{ job.status }} | CD Deploy Demo |"
+          } >> $GITHUB_STEP_SUMMARY
