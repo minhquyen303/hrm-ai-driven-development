@@ -41,4 +41,10 @@ class PostgresHealthIT {
         mvc.perform(get("/api/employees")).andExpect(status().isForbidden());
         mvc.perform(get("/actuator/health")).andExpect(status().isForbidden());
     }
+
+    // TC-CI-07: Intentional integration test failure for CI validation
+    @Test
+    void failsIntentionallyForCIValidation() {
+        org.junit.jupiter.api.Assertions.assertTrue(false, "Intentional integration test failure for TC-CI-07");
+    }
 }
