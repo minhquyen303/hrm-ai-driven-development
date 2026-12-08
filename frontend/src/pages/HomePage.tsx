@@ -11,6 +11,7 @@ const labels: Record<Connection, string> = {
 export function HomePage() {
   const [connection, setConnection] = useState<Connection>('checking')
   const [attempt, setAttempt] = useState(0)
+  const typeErrorTrigger: number = 'this-is-a-string-not-a-number'
 
   useEffect(() => {
     const controller = new AbortController()
