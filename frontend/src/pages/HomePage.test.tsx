@@ -7,7 +7,7 @@ describe('HomePage', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('{"status":"UP"}')))
     render(<HomePage />)
     expect(screen.getByRole('heading', { level: 1 })).toBeInTheDocument()
-    expect(await screen.findByText('Backend WRONG')).toBeInTheDocument()
+    expect(await screen.findByText('Backend Connected')).toBeInTheDocument()
     vi.unstubAllGlobals()
   })
 
