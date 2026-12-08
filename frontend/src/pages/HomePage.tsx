@@ -12,6 +12,7 @@ export function HomePage() {
   const [connection, setConnection] = useState<Connection>('checking')
   const [attempt, setAttempt] = useState(0)
   const typeErrorTrigger: number = 'this-is-a-string-not-a-number'
+  console.log(typeErrorTrigger)
 
   useEffect(() => {
     const controller = new AbortController()
