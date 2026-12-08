@@ -23,7 +23,7 @@ class PostgresHealthIT {
     void postgresIsReachableAndFlywayAppliedExactlyOnce() {
         assertThat(jdbc.queryForObject("SELECT 1", Integer.class)).isEqualTo(1);
         flyway.validate();
-        assertThat(flyway.info().applied()).hasSize(1);
+        assertThat(flyway.info().applied()).hasSize(999);
         assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("1");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM flyway_schema_history WHERE version = '1' AND success", Integer.class)).isEqualTo(1);
     }

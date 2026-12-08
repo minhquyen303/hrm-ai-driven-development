@@ -26,7 +26,7 @@ class HealthControllerTest {
     void anonymousHealthIsUpWithoutDetails() throws Exception {
         given(healthEndpoint.health()).willReturn(Health.up().withDetail("internal", "not-for-clients").build());
         mvc.perform(get("/api/health"))
-                .andExpect(status().isServiceUnavailable())
+                .andExpect(status().isOk())
                 .andExpect(content().json("{\"status\":\"UP\"}", true));
     }
 
