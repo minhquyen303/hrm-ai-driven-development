@@ -40,8 +40,9 @@ jobs:
         run: |
           SHA="${{ github.event.workflow_run.head_sha }}"
           REPO="${{ github.repository }}"
+          TRIGGER_WORKFLOW="${{ github.event.workflow_run.name }}"
 
-          echo "Triggering workflow: ${{ github.event.workflow_run.name }}"
+          echo "Triggering workflow: $TRIGGER_WORKFLOW"
           echo "Conclusion: ${{ github.event.workflow_run.conclusion }}"
           echo "Head SHA: $SHA"
           echo "Head Branch: ${{ github.event.workflow_run.head_branch }}"
@@ -64,12 +65,21 @@ jobs:
           echo "HRM CI success: $CI_PASS"
           echo "Build & Push success: $BUILD_PASS"
 
+          # If Build & Push not yet completed, exit cleanly (not error) - wait for second trigger
+          # This handles the case where HRM CI completes first
+          if [[ "$BUILD_PASS" -eq 0 ]]; then
+            if [[ "$TRIGGER_WORKFLOW" == "HRM CI" ]]; then
+              echo "Build & Push not yet completed for this SHA. Waiting for second trigger..."
+              echo "trigger_wait=true" >> $GITHUB_OUTPUT
+              exit 0
+            else
+              echo "::error::Build & Push Docker Images (OIDC) did not succeed for this SHA"
+              exit 1
+            fi
+          fi
+
           if [[ "$CI_PASS" -eq 0 ]]; then
             echo "::error::HRM CI did not succeed for this SHA"
-            exit 1
-          fi
-          if [[ "$BUILD_PASS" -eq 0 ]]; then
-            echo "::error::Build & Push Docker Images (OIDC) did not succeed for this SHA"
             exit 1
           fi
 
@@ -77,6 +87,14 @@ jobs:
           echo "build_pass=true" >> $GITHUB_OUTPUT
           echo "sha_full=$SHA" >> $GITHUB_OUTPUT
           echo "sha_short=${SHA:0:8}" >> $GITHUB_OUTPUT
+          echo "trigger_wait=false" >> $GITHUB_OUTPUT
+
+      - name: Skip if waiting for Build & Push
+        if: steps.verify-triggers.outputs.trigger_wait == 'true'
+        run: |
+          echo "Skipping deployment - waiting for Build & Push workflow to complete"
+          echo "This run was triggered by HRM CI completion. CD will run again when Build & Push finishes."
+          exit 0
 
       - name: Checkout CI-tested commit SHA
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -133,14 +151,13 @@ jobs:
         run: |
           SHA_SHORT="${{ steps.verify-triggers.outputs.sha_short }}"
           SHA_FULL="${{ steps.verify-triggers.outputs.sha_full }}"
-          DEPLOY_DIR="${{ env.DEPLOYMENT_DIR }}"
 
-          # Build the deployment command as a single line for SSM
-          # This runs on EC2 as root via SSM
-          COMMAND="cd ${DEPLOY_DIR} && git fetch origin main && git checkout ${SHA_FULL} && export IMAGE_TAG=${SHA_SHORT} && ./deploy.sh"
+          # Build deployment command as single line - use git reset --hard to handle local changes
+          # Avoid heredoc/JSON escaping issues by constructing directly
+          COMMAND="cd /opt/hrm && git fetch origin main && git reset --hard ${SHA_FULL} && export IMAGE_TAG=${SHA_SHORT} && ./deploy.sh"
 
-          # Escape for JSON
-          COMMAND_JSON=$(echo "$COMMAND" | jq -Rs .)
+          # Escape for JSON using jq
+          COMMAND_JSON=$(printf '%s' "$COMMAND" | jq -Rs .)
 
           echo "Sending SSM command to ${{ env.EC2_INSTANCE_ID }}"
           echo "Command: $COMMAND"
@@ -221,8 +238,7 @@ jobs:
           echo "Command Output:"
           echo "$OUTPUT"
 
-          # Extract exit code from output (deploy.sh exits with non-zero on failure)
-          # We already know status is Success from SSM, but verify deploy.sh didn't fail silently
+          # Verify deploy.sh reported success
           if echo "$OUTPUT" | grep -q "Deployment Completed Successfully"; then
             echo "deploy_result=PASS" >> $GITHUB_OUTPUT
           else
@@ -240,7 +256,7 @@ jobs:
           CMD_ID=$(aws ssm send-command \
             --instance-ids ${{ env.EC2_INSTANCE_ID }} \
             --document-name AWS-RunShellScript \
-            --parameters "commands=[${HEALTH_CMD}]" \
+            --parameters "commands=[\"${HEALTH_CMD}\"]" \
             --timeout-seconds 60 \
             --query 'Command.CommandId' \
             --output text)
@@ -291,12 +307,17 @@ jobs:
             echo ""
             echo "| Check | Result | Details |"
             echo "|-------|--------|---------|"
-            echo "| Trigger SHA | ${{ steps.verify-triggers.outputs.sha_full }} | Short: ${{ steps.verify-triggers.outputs.sha_short }} |"
-            echo "| CI & Build&Push Verified | PASS | Both workflows succeeded on same SHA |"
-            echo "| ECR Images Verified | PASS | Frontend: ${{ steps.verify-ecr.outputs.fe_digest }}, Backend: ${{ steps.verify-ecr.outputs.be_digest }} |"
-            echo "| SSM Command ID | ${{ steps.ssm-deploy.outputs.command_id }} | AWS-RunShellScript |"
-            echo "| SSM Command Status | ${{ steps.poll-ssm.outputs.status }} | deploy.sh execution |"
-            echo "| Deploy Script Result | ${{ steps.poll-ssm.outputs.deploy_result }} | Deployment Completed Successfully |"
-            echo "| Health Check | ${{ steps.health-check.outputs.health }} | /api/health → 200 |"
-            echo "| Overall | ${{ job.status }} | CD Deploy Demo |"
+            if [[ "${{ steps.verify-triggers.outputs.trigger_wait }}" == "true" ]]; then
+              echo "| Trigger | SKIPPED | Waiting for Build & Push completion |"
+              echo "| Overall | skipped | CD Deploy Demo |"
+            else
+              echo "| Trigger SHA | ${{ steps.verify-triggers.outputs.sha_full }} | Short: ${{ steps.verify-triggers.outputs.sha_short }} |"
+              echo "| CI & Build&Push Verified | PASS | Both workflows succeeded on same SHA |"
+              echo "| ECR Images Verified | PASS | Frontend: ${{ steps.verify-ecr.outputs.fe_digest }}, Backend: ${{ steps.verify-ecr.outputs.be_digest }} |"
+              echo "| SSM Command ID | ${{ steps.ssm-deploy.outputs.command_id }} | AWS-RunShellScript |"
+              echo "| SSM Command Status | ${{ steps.poll-ssm.outputs.status }} | deploy.sh execution |"
+              echo "| Deploy Script Result | ${{ steps.poll-ssm.outputs.deploy_result }} | Deployment Completed Successfully |"
+              echo "| Health Check | ${{ steps.health-check.outputs.health }} | /api/health → 200 |"
+              echo "| Overall | ${{ job.status }} | CD Deploy Demo |"
+            fi
           } >> $GITHUB_STEP_SUMMARY
