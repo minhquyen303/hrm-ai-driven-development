@@ -20,3 +20,10 @@
 .vscode/
 .DS_Store
 Thumbs.db
+.fake
+# Temporary files and build tools
+*.exe
+*.zip
+tree-*.txt
+PR_BODY.md
+ssm-input.json
