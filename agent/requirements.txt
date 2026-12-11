@@ -1,0 +1,20 @@
+# M2.2 - SDLC Agent MVP Dependencies
+# Pinned per Architecture Plan v0.1 (MF-M2-02 fix)
+
+# Core Agent Framework
+google-adk==2.16.1
+
+# LLM Provider (Gemini API)
+google-generativeai>=0.3.0
+
+# Configuration
+pyyaml>=6.0
+python-dotenv>=1.0
+
+# Testing
+pytest>=8.0
+pytest-mock>=3.12
+pytest-asyncio>=0.23
+
+# Utilities
+rich>=13.0

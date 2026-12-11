@@ -1,0 +1,53 @@
+# M2.2 - SDLC Agent MVP Configuration
+# Per Architecture Plan v0.1 §10.1
+
+agent:
+  name: "sdlc-agent-mvp"
+  version: "0.1.0"
+  description: "Single Agent SDLC Agent MVP for Login MVP support"
+
+model:
+  provider: "gemini"
+  # Free Tier model - override via GEMINI_MODEL env var
+  name: "${GEMINI_MODEL:-gemini-3.5-flash-lite}"
+  temperature: 0.1
+  max_output_tokens: 4000
+
+mvp_standard:
+  path: "../mvp-standard"
+  common_entry:
+    - "shared/README.md#4-6"
+    - "shared/global-rules.md#5"
+    - "mvp-standard/context.md"
+    - "mvp-standard/rules.md"
+
+execution:
+  max_retries: 3
+  base_delay_seconds: 2
+  max_tokens_per_call: 4000
+  # Free Tier quota estimates (adjust per actual limits)
+  quota_rpm: 15
+  quota_tpm: 250000
+
+security:
+  workspace_root: ".."
+  allowed_dirs:
+    - "mvp-standard"
+    - "shared"
+    - "ai"
+    - "docs"
+    - "agent"
+    - "."
+  blocked_patterns:
+    - ".env"
+    - "secrets.yaml"
+    - ".git"
+    - "node_modules"
+    - "__pycache__"
+    - "*.pyc"
+    - ".venv"
+    - "venv"
+
+session:
+  max_turns: 20
+  max_tokens: 8000
