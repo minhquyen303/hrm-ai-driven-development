@@ -20,18 +20,18 @@ class PostgresHealthIT {
     @Autowired MockMvc mvc;
 
     @Test
-    void postgresIsReachableAndFlywayAppliedExactlyOnce() {
+    void postgresIsReachableAndFlywayApplied() {
         assertThat(jdbc.queryForObject("SELECT 1", Integer.class)).isEqualTo(1);
         flyway.validate();
-        assertThat(flyway.info().applied()).hasSize(1);
-        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("1");
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM flyway_schema_history WHERE version = '1' AND success", Integer.class)).isEqualTo(1);
+        assertThat(flyway.info().applied()).hasSize(4);
+        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("4");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM flyway_schema_history WHERE version = '4' AND success", Integer.class)).isEqualTo(1);
     }
 
     @Test
-    void noBusinessTablesExist() {
+    void businessTablesExist() {
         assertThat(jdbc.queryForList("SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' ORDER BY table_name", String.class))
-                .containsExactly("flyway_schema_history");
+                .containsExactly("accounts", "audit_logs", "flyway_schema_history");
     }
 
     @Test
@@ -39,6 +39,6 @@ class PostgresHealthIT {
         mvc.perform(get("/api/health")).andExpect(status().isOk())
                 .andExpect(content().json("{\"status\":\"UP\"}", true));
         mvc.perform(get("/api/employees")).andExpect(status().isForbidden());
-        mvc.perform(get("/actuator/health")).andExpect(status().isForbidden());
+        mvc.perform(get("/actuator/health")).andExpect(status().isUnauthorized());
     }
 }
