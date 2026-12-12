@@ -38,7 +38,7 @@ class PostgresHealthIT {
     void realApplicationReadinessAndSecurity() throws Exception {
         mvc.perform(get("/api/health")).andExpect(status().isOk())
                 .andExpect(content().json("{\"status\":\"UP\"}", true));
-        mvc.perform(get("/api/employees")).andExpect(status().isForbidden());
+        mvc.perform(get("/api/employees")).andExpect(status().isUnauthorized());
         mvc.perform(get("/actuator/health")).andExpect(status().isUnauthorized());
     }
 }
