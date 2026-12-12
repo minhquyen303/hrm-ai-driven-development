@@ -50,7 +50,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const apiClientRef = useRef<AxiosInstance | null>(null);
 
   // Ref for logoutInternal to break circular dependency with apiClient interceptor
-  const logoutInternalRef = useRef<() => Promise<void>>();
+  const logoutInternalRef = useRef<(() => Promise<void>) | null>(null);
 
   // Memoize apiClient creation (without interceptors)
   const apiClient = useMemo(() => {
