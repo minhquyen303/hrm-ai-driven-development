@@ -24,7 +24,6 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
-
 import java.io.IOException;
 import java.util.List;
 
@@ -44,6 +43,27 @@ public class SecurityConfiguration {
     JwtAuthenticationFilter jwtAuthenticationFilter() {
         return new JwtAuthenticationFilter(jwtService, accountRepository);
     }
+
+    @Bean
+    RateLimitFilter rateLimitFilter() {
+        return new RateLimitFilter();
+    }
+
+    /**
+     * Trusted proxy configuration is handled via Spring Boot's server.tomcat.remoteip
+     * properties in application.yml. This configures Tomcat's RemoteIpValve to
+     * correctly extract client IP from X-Forwarded-For/X-Real-IP headers ONLY when
+     * the request comes from a trusted proxy CIDR.
+     *
+     * Configuration in application.yml:
+     * - server.tomcat.remoteip.remote-ip-header: X-Forwarded-For
+     * - server.tomcat.remoteip.protocol-header: X-Forwarded-Proto
+     * - server.tomcat.remoteip.internal-proxies: regex for trusted proxy CIDRs
+     *
+     * This replaces the need for a ForwardedHeaderFilter bean.
+     * The RateLimitFilter uses request.getRemoteAddr() which will be correctly
+     * populated by Tomcat's RemoteIpValve when trusted proxies are configured.
+     */
 
     @Bean
     AuthenticationEntryPoint authenticationEntryPoint() {
@@ -86,6 +106,17 @@ public class SecurityConfiguration {
                         .requestMatchers(HttpMethod.GET, "/api/health").permitAll()
                         .anyRequest().denyAll())
                 .addFilterBefore(jwtAuthenticationFilter(), UsernamePasswordAuthenticationFilter.class)
+                .addFilterBefore(rateLimitFilter(), JwtAuthenticationFilter.class)
+                .headers(headers -> headers
+                        .contentTypeOptions(contentTypeOptions -> {})
+                        .frameOptions(frameOptions -> frameOptions.deny())
+                        .cacheControl(cache -> cache.disable())
+                        .httpStrictTransportSecurity(hsts -> hsts
+                                .includeSubDomains(true)
+                                .maxAgeInSeconds(31536000)
+                                .preload(true)
+                        )
+                )
                 .exceptionHandling(exceptions -> exceptions
                         .authenticationEntryPoint(authenticationEntryPoint())
                         .accessDeniedHandler((request, response, exception) ->

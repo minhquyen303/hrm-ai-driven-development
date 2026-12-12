@@ -20,6 +20,20 @@ jwt:
   secret: ${JWT_SECRET:local-dev-secret-key-min-32-chars-long-for-testing}
 server:
   port: ${BACKEND_PORT:8080}
+  # Trusted proxy configuration for X-Forwarded-For/X-Real-IP headers
+  # Uses Tomcat's RemoteIpValve to correctly extract client IP ONLY from trusted proxies
+  # This prevents IP spoofing - clients cannot fake X-Forwarded-For headers
+  tomcat:
+    remoteip:
+      remote-ip-header: X-Forwarded-For
+      protocol-header: X-Forwarded-Proto
+      # Trusted proxy CIDRs (regex pattern):
+      # - 10.0.0.0/8 (AWS VPC)
+      # - 172.16.0.0/12 (Docker default bridge + AWS)
+      # - 192.168.0.0/16 (Docker host network)
+      # - 127.0.0.1/32 (localhost for testing)
+      # - 169.254.0.0/16 (AWS link-local)
+      internal-proxies: "10\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}|172\\.(1[6-9]|2[0-9]|3[0-1])\\.\\d{1,3}\\.\\d{1,3}|192\\.168\\.\\d{1,3}\\.\\d{1,3}|127\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}|169\\.254\\.\\d{1,3}\\.\\d{1,3}"
 management:
   endpoints:
     web:
