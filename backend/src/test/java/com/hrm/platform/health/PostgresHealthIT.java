@@ -1,5 +1,13 @@
 package com.hrm.platform.health;
 
+import com.hrm.authentication.service.DemoSeedService;
+import com.hrm.authentication.repository.AccountRepository;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.http.MediaType;
+import java.util.UUID;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -18,6 +26,8 @@ class PostgresHealthIT {
     @Autowired JdbcTemplate jdbc;
     @Autowired Flyway flyway;
     @Autowired MockMvc mvc;
+    @Autowired AccountRepository accounts;
+    @Autowired PasswordEncoder encoder;
 
     @Test
     void postgresIsReachableAndFlywayApplied() {
@@ -41,4 +51,32 @@ class PostgresHealthIT {
         mvc.perform(get("/api/employees")).andExpect(status().isUnauthorized());
         mvc.perform(get("/actuator/health")).andExpect(status().isUnauthorized());
     }
+    @Test
+    @Transactional
+    void demoLoginWorksAndRestartPreservesRealPasswords() throws Exception {
+        // DD: BD-D01-FN-07 / DD-D01-AUTH-SEC; synthetic credentials only.
+        DemoSeedService seed = new DemoSeedService(accounts, encoder);
+        ReflectionTestUtils.setField(seed, "enabled", true);
+        String password = UUID.randomUUID().toString();
+        for (String role : new String[]{"admin", "manager", "employee"}) {
+            ReflectionTestUtils.setField(seed, role + "Email", role + "@demo");
+            ReflectionTestUtils.setField(seed, role + "Password", password);
+        }
+        seed.run();
+        for (String role : new String[]{"admin", "manager", "employee"}) {
+            mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"email\":\"" + role + "@demo\",\"password\":\"" + password + "\"}"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.accessToken").isNotEmpty());
+        }
+        String originalHash = accounts.findByEmail("admin@demo").orElseThrow().getPasswordHash();
+        for (String role : new String[]{"admin", "manager", "employee"}) {
+            ReflectionTestUtils.setField(seed, role + "Password", UUID.randomUUID().toString());
+        }
+        seed.run(); // Startup runner invoked again, as on restart.
+        assertThat(accounts.findByEmail("admin@demo").orElseThrow().getPasswordHash()).isEqualTo(originalHash);
+        mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"email\":\"admin@demo\",\"password\":\"" + password + "\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.accessToken").isNotEmpty());
+    }
+
 }

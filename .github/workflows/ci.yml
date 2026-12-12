@@ -79,6 +79,12 @@ jobs:
           cache: 'maven'
           cache-dependency-path: backend/pom.xml
 
+      - name: Generate ephemeral test signing key
+        run: |
+          KEY=$(openssl rand -hex 32)
+          echo "::add-mask::$KEY"
+          echo "JWT_SECRET=$KEY" >> "$GITHUB_ENV"
+
       - name: Build, Unit Tests, Integration Tests, and Verify
         run: ./mvnw -B -ntp clean verify -Pintegration
         env:
@@ -87,7 +93,6 @@ jobs:
           DB_NAME: hrm_local
           DB_USER: hrm_local
           DB_PASSWORD: ${{ secrets.CI_DB_PASSWORD }}
-          JWT_SECRET: ${{ secrets.JWT_SECRET || 'ci-test-secret-key-min-32-chars-long-for-testing' }}
 
   docker:
     name: Docker CI
@@ -107,7 +112,9 @@ jobs:
           echo "DB_PORT=5432" >> $GITHUB_ENV
           echo "BACKEND_PORT=8080" >> $GITHUB_ENV
           echo "FRONTEND_PORT=5173" >> $GITHUB_ENV
-          echo "JWT_SECRET=${{ secrets.JWT_SECRET || 'ci-test-secret-key-min-32-chars-long-for-testing' }}" >> $GITHUB_ENV
+          KEY=$(openssl rand -hex 32)
+          echo "::add-mask::$KEY"
+          echo "JWT_SECRET=$KEY" >> "$GITHUB_ENV"
 
       - name: Verify Docker version
         run: docker version

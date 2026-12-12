@@ -17,7 +17,16 @@ spring:
     clean-disabled: true
     locations: classpath:db/migration/d01
 jwt:
-  secret: ${JWT_SECRET:local-dev-secret-key-min-32-chars-long-for-testing}
+  secret: ${JWT_SECRET}
+demo:
+  accounts:
+    enabled: ${DEMO_ACCOUNTS_ENABLED:false}
+    admin:
+      password: ${DEMO_ADMIN_PASSWORD:}
+    manager:
+      password: ${DEMO_MANAGER_PASSWORD:}
+    employee:
+      password: ${DEMO_EMPLOYEE_PASSWORD:}
 server:
   port: ${BACKEND_PORT:8080}
   # Trusted proxy configuration for X-Forwarded-For/X-Real-IP headers

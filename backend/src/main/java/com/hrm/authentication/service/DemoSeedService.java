@@ -10,7 +10,6 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.util.List;
 import java.util.Optional;
 
 @Service
@@ -18,28 +17,32 @@ import java.util.Optional;
 @Slf4j
 public class DemoSeedService implements CommandLineRunner {
 
+    // Exact synthetic V3 hash; only canonical demo accounts may be initialized once.
+    private static final String V3_PLACEHOLDER_HASH =
+            "$2a$12$R.9u4qKx2g1y3z5w6v7u8u9u9u9u9u9u9u9u9u9u9u9u9u9u9u9u9";
+
     private final AccountRepository accountRepository;
     private final PasswordEncoder passwordEncoder;
 
-    @Value("${demo.accounts.enabled:true}")
+    @Value("${demo.accounts.enabled:false}")
     private boolean enabled;
 
     @Value("${demo.accounts.admin.email:admin@demo}")
     private String adminEmail;
 
-    @Value("${demo.accounts.admin.password:AdminPass123!}")
+    @Value("${demo.accounts.admin.password:}")
     private String adminPassword;
 
     @Value("${demo.accounts.manager.email:manager@demo}")
     private String managerEmail;
 
-    @Value("${demo.accounts.manager.password:ManagerPass123!}")
+    @Value("${demo.accounts.manager.password:}")
     private String managerPassword;
 
     @Value("${demo.accounts.employee.email:employee@demo}")
     private String employeeEmail;
 
-    @Value("${demo.accounts.employee.password:EmployeePass123!}")
+    @Value("${demo.accounts.employee.password:}")
     private String employeePassword;
 
     @Override
@@ -54,19 +57,24 @@ public class DemoSeedService implements CommandLineRunner {
         seedDemoAccount(managerEmail, managerPassword, "MANAGER");
         seedDemoAccount(employeeEmail, employeePassword, "EMPLOYEE");
 
-        log.info("Demo accounts seeded/updated successfully");
+        log.info("Demo account seeding completed");
     }
 
     private void seedDemoAccount(String email, String password, String role) {
         Optional<AccountEntity> existing = accountRepository.findByEmail(email);
         if (existing.isPresent()) {
             AccountEntity account = existing.get();
-            account.setRole(role);
-            account.setPasswordHash(passwordEncoder.encode(password));
-            account.setStatus("ACTIVE");
-            accountRepository.save(account);
-            log.debug("Updated existing demo account: {}", email);
+            if (("admin@demo".equals(email) || "manager@demo".equals(email)
+                    || "employee@demo".equals(email))
+                    && V3_PLACEHOLDER_HASH.equals(account.getPasswordHash())) {
+                requirePassword(password, role);
+                account.setPasswordHash(passwordEncoder.encode(password));
+                accountRepository.save(account);
+            }
+            // DD: BD-D01-FN-07. Preserve real credentials and all other state.
+            return;
         } else {
+            requirePassword(password, role);
             AccountEntity account = AccountEntity.builder()
                     .email(email)
                     .passwordHash(passwordEncoder.encode(password))
@@ -79,4 +87,10 @@ public class DemoSeedService implements CommandLineRunner {
             log.debug("Created new demo account: {}", email);
         }
     }
+    private void requirePassword(String password, String role) {
+        if (password == null || password.isBlank()) {
+            throw new IllegalStateException("Demo password must be supplied via environment for " + role + " account");
+        }
+    }
+
 }
