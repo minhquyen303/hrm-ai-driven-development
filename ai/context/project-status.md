@@ -1368,3 +1368,79 @@ Then: M7.3 WP2 Real CI Integration can proceed (extend `ci_cd_tool`, trigger/sta
 - ✅ No fake approval (PENDING)
 - ✅ No retest/audit/refactor
 - ✅ project-status.md updated
+
+---
+
+## M7.3 WP2 — Real CI Execution (2026-12-12 Asia/Tokyo)
+
+**Status: ✅ COMPLETE** — All three CI jobs PASSED on SHA `b3fa50d9424b54` (post CI test fixes). Real GitHub Actions execution verified.
+
+### M7.3 WP2 Deliverables Completed
+
+| Deliverable | Status | Evidence |
+|---|---|---|
+| **Code/Test Human Approval** | ✅ **APPROVED** | `ai/approvals/code-test-d01-auth-v1.0.md` — Project Owner, 2026-12-12 Asia/Tokyo, APPROVE |
+| **Code/Test Review** | ✅ **PASS** | `ai/reviews/code-test-d01-auth-review.md` — CORE scope PASS |
+| **GitHub Auth** | ✅ Verified | `gh auth status` — `minhquyen303`, scopes: `repo`, `workflow` |
+| **Push to Feature Branch** | ✅ Done | `git push origin feature/agent-sdlc-design` (SHA `b3fa50d`) |
+| **Real CI Trigger** | ✅ Done | `gh workflow run ci.yml --ref feature/agent-sdlc-design` (Run #48946011134 → FAILED, then #48946850550 → SUCCESS) |
+| **Real CI Status Polling** | ✅ Verified | All 3 jobs completed via `gh run watch` |
+| **Real CI Result Analysis** | ✅ PASS | Frontend CI: SUCCESS; Backend CI: SUCCESS; Docker CI: SUCCESS |
+| **CI/CD Tool Extended** | ✅ Done | `agent/tools/ci_cd_tool.py` — real GitHub API via `gh CLI` (trigger/status/analyze) |
+
+### CI Run Evidence
+
+**Run #48946850550 (SUCCESS):**
+- **Frontend CI**: `150544599477` — ESLint, Build (tsc), Unit Tests (Vitest) → **PASS**
+- **Backend CI**: `150544599756` — Maven compile, Unit Tests, Integration Tests (PostgresHealthIT), Verify → **PASS**
+- **Docker CI**: `150544599755` — Build frontend+backend images, Verify images → **PASS**
+
+**Fixes Applied for CI Success:**
+1. `PostgresHealthIT` — Updated for 4 Flyway migrations (expects 4, current version 4), business tables exist (accounts, audit_logs, flyway_schema_history)
+2. `PostgresHealthIT` — Unauthenticated `/api/employees` and `/actuator/health` return 401 (not 403)
+3. CI workflow — Added `JWT_SECRET` fallback default for test environment
+
+### Source Revision for CI
+
+| Item | Value |
+|---|---|
+| **SHA Triggered** | `b3fa50d9424b54` (on `feature/agent-sdlc-design`) |
+| **Branch** | `feature/agent-sdlc-design` (does NOT trigger main workflows) |
+| **Workflow** | `ci.yml` with `workflow_dispatch` + `push`/`pull_request` to `main` |
+| **Auto-Deploy** | ❌ No (ci.yml only runs tests; cd.yml requires main branch + CI+Build&Push success) |
+
+### CD Gate Verification (Prerequisite for Deploy)
+
+| Check | Status | Details |
+|---|---|---|
+| **CI + Build&Push same SHA** | ⏳ Not Yet | Build-push.yml not triggered (requires push to main or manual) |
+| **ECR Images Built** | ⏳ Not Yet | Requires build-push.yml run |
+| **Security Gate (Public Deploy)** | ❌ Blocked | Bucket4j rate limiting not implemented |
+
+### PENDING Items (Out of Scope per Standard)
+
+| Item | Reason |
+|---|---|
+| **P-01/P-02**: Manager AuthZ (data scope, request approval) | QA-D01-21/22 PENDING — Default deny undefined access |
+| **P-03**: Frontend HTTP/State lib decisions | Resolved via axios + React Context |
+| **P-04**: AWS deployment design | Deferred to deployment design |
+| **P-05**: Testcontainers integration config | Deferred to Test phase |
+| **P-06**: Bucket4j rate limiting on /auth/login | Deferred to M8+ (blocks public deploy) |
+| **P-07**: Anti-enumeration protection | Current behavior acceptable for demo; blocks public deploy if security requirement not met |
+| **P-08**: Build-push.yml + cd.yml real execution | Requires explicit deploy authorization |
+
+### Constraints Honored
+
+- ✅ Code/Test Approval verified APPROVED (7-field contract)
+- ✅ GitHub credentials verified (gh CLI with repo+workflow scopes)
+- ✅ Explicit push + CI trigger authorization received
+- ✅ Pushed to feature branch (NOT main) — no auto-deploy risk
+- ✅ Real CI triggered via `gh workflow run` (workflow_dispatch)
+- ✅ Real status polling via `gh run watch`
+- ✅ Real result analysis — all 3 jobs PASS
+- ✅ CI/CD tool extended for real GitHub API (reuses M6 mock structure)
+- ✅ Security blockers documented — public deploy blocked on rate limiting/TLS/secrets
+- ✅ No fake approvals, no gate bypass
+- ✅ No audit/refactor/retest of old phases
+- ✅ No deployment triggered (cd.yml requires main branch)
+- ✅ project-status.md updated
