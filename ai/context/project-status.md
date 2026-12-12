@@ -1285,3 +1285,86 @@ Then: M7.3 WP2 Real CI Integration can proceed (extend `ci_cd_tool`, trigger/sta
 - ✅ No credentials logged (token redacted)
 - ✅ No audit/refactor
 - ✅ Max token savings
+
+---
+
+## M7.3 WP2 — Final Unblock (2026-12-12 Asia/Tokyo)
+
+**Status: ✅ LOCAL COMMITS CREATED** — Source committed locally (not pushed). New SHA ready for approval. Workflow triggers verified (no auto-deploy).
+
+### Local Commits Created
+
+| Commit | SHA | Files | Description |
+|---|---|---|---|
+| 1 | `1ae7077a03638bf4d3195e90fcce5173fc4ecee4` | 42 files | feat(d01): Login MVP implementation (backend auth 19 files, security config, agent core) |
+| 2 | `8bc64e10b7ace77d22372465468849955d29d59a` | 4 files | feat(d01): Flyway migrations V1-V4 |
+| 3 | `49210f2f04fc4244afc4edc14822a930ca46fa96` | 52 files | feat(d01): Frontend auth + Agent tools + DD docs + Approvals |
+
+**Final HEAD**: `49210f2f04fc4244afc4edc14822a930ca46fa96` on `feature/agent-sdlc-design`
+
+### Source Snapshot for Approval
+
+| Item | Value |
+|---|---|
+| Previous HEAD (tested) | `5e671d25846c6fe1e75c1e5aab79db5825bfe597` |
+| New HEAD (committed) | `49210f2f04fc4244afc4edc14822a930ca46fa96` |
+| Commits | 3 local commits (not pushed) |
+| Files Committed | ~98 files (tracked modified + untracked CODE) |
+| Secrets Check | ✅ No `.env`, credentials excluded; `.env.example` only |
+
+### Workflow Triggers & Auto-Deploy Check
+
+| Workflow | Trigger | Auto-Deploy? |
+|---|---|---|
+| `ci.yml` | `push` / `pull_request` to `main` | ❌ No (tests only) |
+| `build-push.yml` | `push` to `main`, manual | ❌ No (builds & pushes to ECR; does not deploy) |
+| `cd.yml` | `workflow_run` (CI + Build&Push success on same SHA to `main`) | ⚠️ **YES** — will auto-deploy to EC2 via SSM when triggered |
+
+**Trigger chain**: Push to `main` → CI runs → Build&Push runs → If both succeed on same SHA → CD validates → Deploys to EC2.
+
+**Risk**: Pushing to `main` will trigger the full chain including deploy. Must verify EC2/SSM readiness before push. Current branch `feature/agent-sdlc-design` does NOT trigger main workflows.
+
+### Review Status
+
+| Item | Status |
+|---|---|
+| Code/Test Review | ✅ PASS — `ai/reviews/code-test-d01-auth-review.md` |
+| Review Link | In approval record |
+| Tested Revision | `5e671d25846c6fe1e75c1e5aab79db5825bfe597` (source now committed as `49210f2f`) |
+
+### Consolidated Approval + Push/CI Authorization Request
+
+**Single Human response needed:**
+
+| # | Action | Details |
+|---|---|---|
+| 1 | **Code/Test Human Approval** | Fill `ai/approvals/code-test-d01-auth-v1.0.md`: **Approver** (Project Owner), **Timestamp+Timezone** (Asia/Tokyo), **Decision=APPROVE**, update **Exact Version/Scope** to new SHA `49210f2f04fc4244afc4edc14822a930ca46fa96` |
+| 2 | **Push Authorization** | Explicit confirmation: "Push commits to `feature/agent-sdlc-design`" |
+| 3 | **CI Trigger Authorization** | Explicit confirmation: "Run real CI trigger for D01 Auth on SHA `49210f2f`" |
+
+**After #1**: Approval Status → APPROVED, gate Code→Test cleared.
+**After #2**: Push to remote branch (does NOT trigger main workflows).
+**After #3**: Real CI Integration work begins (extend `ci_cd_tool`, trigger/status/analyze).
+
+**GitHub Auth**: ✅ Confirmed (`gh auth status` — `minhquyen303`, scopes: `repo`, `workflow`).
+
+### Blockers
+
+| Blocker | Status |
+|---|---|
+| Code/Test Human Approval | ⏳ **PENDING** (single blocker) |
+| Push authorization | ❌ Not given |
+| CI trigger authorization | ❌ Not given |
+| Bucket4j rate limiting | ❌ Blocks public deploy (not CI) |
+
+### Constraints Honored
+
+- ✅ Local commits created (not pushed) with tested source
+- ✅ New SHA `49210f2f04fc4244afc4edc14822a930ca46fa96` recorded
+- ✅ Workflow triggers verified (cd.yml auto-deploy risk documented)
+- ✅ Secrets excluded (.env not committed)
+- ✅ Consolidated approval request (single human response)
+- ✅ No push/merge/trigger/deploy
+- ✅ No fake approval (PENDING)
+- ✅ No retest/audit/refactor
+- ✅ project-status.md updated

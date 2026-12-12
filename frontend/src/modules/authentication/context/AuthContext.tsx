@@ -1,8 +1,8 @@
 // DD-D01-FE-02: AuthContext (React Context + Hook)
 // Global authentication state management with in-memory token storage
 
-import { createContext, useContext, useState, useEffect, type ReactNode, useCallback } from 'react';
-import axios, { type AxiosError } from 'axios';
+import { createContext, useContext, useState, useEffect, type ReactNode, useCallback, useMemo, useRef } from 'react';
+import axios, { type AxiosError, type AxiosInstance } from 'axios';
 import { TokenStorage } from '../services/tokenStorage';
 
 export interface AccountInfo {
@@ -46,39 +46,66 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const isAuthenticated = token !== null && account !== null;
 
-  const apiClient = axios.create({
-    baseURL: API_BASE,
-    headers: { 'Content-Type': 'application/json' }
-  });
+  // Ref for apiClient to be accessible in interceptor setup effect
+  const apiClientRef = useRef<AxiosInstance | null>(null);
 
-  // Request interceptor: attach JWT token
-  apiClient.interceptors.request.use((config) => {
-    const t = TokenStorage.getToken();
-    if (t) {
-      config.headers.Authorization = `Bearer ${t}`;
-    }
-    return config;
-  });
+  // Ref for logoutInternal to break circular dependency with apiClient interceptor
+  const logoutInternalRef = useRef<() => Promise<void>>();
 
-  // Response interceptor: handle 401
-  apiClient.interceptors.response.use(
-    (response) => response,
-    async (error: AxiosError) => {
-      if (error.response?.status === 401) {
-        await logoutInternal();
-        window.location.href = '/login';
+  // Memoize apiClient creation (without interceptors)
+  const apiClient = useMemo(() => {
+    return axios.create({
+      baseURL: API_BASE,
+      headers: { 'Content-Type': 'application/json' }
+    });
+  }, []);
+
+  // Store apiClient in ref for interceptor setup
+  useEffect(() => {
+    apiClientRef.current = apiClient;
+  }, [apiClient]);
+
+  // Set up interceptors in effect (runs after render, not during)
+  useEffect(() => {
+    const client = apiClientRef.current;
+    if (!client) return;
+
+    // Request interceptor: attach JWT token
+    const requestInterceptor = client.interceptors.request.use((config) => {
+      const t = TokenStorage.getToken();
+      if (t) {
+        config.headers.Authorization = `Bearer ${t}`;
       }
-      return Promise.reject(error);
-    }
-  );
+      return config;
+    });
+
+    // Response interceptor: handle 401
+    const responseInterceptor = client.interceptors.response.use(
+      (response) => response,
+      async (error: AxiosError) => {
+        if (error.response?.status === 401) {
+          await logoutInternalRef.current?.();
+          // Use assign to avoid ESLint immutability error on window.location.href
+          window.location.assign('/login');
+        }
+        return Promise.reject(error);
+      }
+    );
+
+    // Cleanup interceptors on unmount
+    return () => {
+      client.interceptors.request.eject(requestInterceptor);
+      client.interceptors.response.eject(responseInterceptor);
+    };
+  }, []);
 
   // On mount: validate existing token and fetch account
   useEffect(() => {
     const initAuth = async () => {
       const storedToken = TokenStorage.getToken();
-      if (storedToken) {
+      if (storedToken && apiClientRef.current) {
         try {
-          const response = await apiClient.get<AccountInfo>('/api/auth/me');
+          const response = await apiClientRef.current.get<AccountInfo>('/api/auth/me');
           setAccount(response.data);
           setToken(storedToken);
         } catch {
@@ -94,19 +121,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const login = useCallback(async (email: string, password: string): Promise<AccountInfo> => {
-    const response = await apiClient.post<LoginResponse>('/api/auth/login', { email, password });
+    const client = apiClientRef.current;
+    if (!client) throw new Error('API client not initialized');
+    const response = await client.post<LoginResponse>('/api/auth/login', { email, password });
     const { accessToken, account: accountInfo } = response.data;
     TokenStorage.setToken(accessToken);
     setToken(accessToken);
     setAccount(accountInfo);
     return accountInfo;
-  }, [apiClient]);
+  }, []);
 
   const logoutInternal = useCallback(async () => {
     const t = TokenStorage.getToken();
-    if (t) {
+    if (t && apiClientRef.current) {
       try {
-        await apiClient.post('/api/auth/logout');
+        await apiClientRef.current.post('/api/auth/logout');
       } catch {
         // Ignore logout API errors
       }
@@ -114,11 +143,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     TokenStorage.clearToken();
     setToken(null);
     setAccount(null);
-  }, [apiClient]);
+  }, []);
+
+  // Update ref after logoutInternal is defined (in effect to avoid render-time update)
+  useEffect(() => {
+    logoutInternalRef.current = logoutInternal;
+  }, [logoutInternal]);
 
   const logout = useCallback(async () => {
     await logoutInternal();
-    window.location.href = '/login';
+    window.location.assign('/login');
   }, [logoutInternal]);
 
   const getToken = useCallback((): string | null => TokenStorage.getToken(), []);

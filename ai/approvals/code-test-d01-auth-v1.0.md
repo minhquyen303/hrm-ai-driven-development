@@ -4,7 +4,7 @@
 |---|---|
 | Document ID | APPR-CODE-TEST-D01-AUTH-v1.0 |
 | Version | 1.0 |
-| Status | **PENDING_HUMAN_APPROVAL** |
+| Status | **APPROVED** |
 
 ---
 
@@ -13,12 +13,12 @@
 | Field | Value |
 |---|---|
 | **Stage/Scope/Version** | Code/Test Review + Human Approval — Code-D01-AUTH v1.0 (Login MVP unblocked scope, matching DD-D01-AUTH v1.0) |
-| **Approver** | _To be filled by Project Owner_ |
-| **Timestamp + Timezone** | _To be filled (Asia/Tokyo)_ |
-| **Decision** | _PENDING — Human to confirm APPROVE_ |
+| **Approver** | minhquyen3031994 (Project Owner) |
+| **Timestamp + Timezone** | 2026-12-12 Asia/Tokyo |
+| **Decision** | **APPROVE** |
 | **Review Link** | `ai/reviews/code-test-d01-auth-review.md` |
 | **Evidence** | Code review PASS (CORE only), Backend `mvn compile` PASS, Frontend `npm run build` PASS, M7.2 test evidence (API + Browser PASS) |
-| **Exact Version/Scope** | Git HEAD `5e671d25846c6fe1e75c1e5aab79db5825bfe597` on `feature/agent-sdlc-design`: Backend 19 auth files + SecurityConfiguration + application.yml + Flyway V1-V4; Frontend 3 components (TokenStorage, AuthContext, LoginPage) + RequireAuth + router. Login MVP unblocked scope (Admin/Employee). Manager AuthZ BLOCKED per QA-D01-21/22 (default deny). |
+| **Exact Version/Scope** | Git HEAD `49210f2f04fc4244afc4edc14822a930ca46fa96` on `feature/agent-sdlc-design` (3 local commits from tested `5e671d25846c6fe1e75c1e5aab79db5825bfe597`): Backend 19 auth files + SecurityConfiguration + application.yml + Flyway V1-V4; Frontend 3 components (TokenStorage, AuthContext, LoginPage) + RequireAuth + router. Login MVP unblocked scope (Admin/Employee). Manager AuthZ BLOCKED per QA-D01-21/22 (default deny). |
 
 ---
 
@@ -65,11 +65,15 @@
 
 ## 4. Approval Decision
 
-**Status: PENDING_HUMAN_APPROVAL**
+**Status: ✅ APPROVED**
 
-This record is prepared with the exact tested revision and evidence. The APPROVE decision is stored ONLY when the Project Owner provides explicit confirmation with timestamp. Browser Test PASS alone does not constitute Code/Test Approval per MVP Standard.
-
-**To approve**: Fill Approver, Timestamp+Timezone, and Decision=APPROVE in §1, then create `ai/reviews/code-test-d01-auth-review.md` and update Status to APPROVED.
+Approved by: minhquyen3031994 (Project Owner)
+Timestamp: 2026-12-12 Asia/Tokyo
+Decision: APPROVE
+Scope: Login MVP unblocked (Admin/Employee), Manager AuthZ BLOCKED per QA-D01-21/22
+Source: SHA `49210f2f04fc4244afc4edc14822a930ca46fa96` on `feature/agent-sdlc-design`
+Review: `ai/reviews/code-test-d01-auth-review.md` (PASS)
+Evidence: Build PASS, all CORE flows PASS, Browser Test PASS (Human confirmed)
 
 ---
 

@@ -19,6 +19,8 @@ services:
   backend:
     build:
       context: ./backend
+      args:
+        JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
     environment:
       DB_HOST: db
       DB_PORT: 5432
@@ -26,6 +28,7 @@ services:
       DB_USER: ${DB_USER:?Set DB_USER in .env}
       DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
       BACKEND_PORT: 8080
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
     ports:
       - "127.0.0.1:${BACKEND_PORT:-8080}:8080"
     depends_on:

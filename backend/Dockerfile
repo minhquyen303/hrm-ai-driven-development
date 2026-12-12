@@ -6,7 +6,8 @@ COPY .mvn/ .mvn/
 COPY mvnw pom.xml ./
 RUN chmod +x mvnw
 COPY src/ src/
-RUN ./mvnw -B -ntp verify
+ARG JWT_SECRET
+RUN JWT_SECRET=${JWT_SECRET} ./mvnw -B -ntp verify
 
 FROM eclipse-temurin:21-jre-jammy
 WORKDIR /app

@@ -87,6 +87,7 @@ jobs:
           DB_NAME: hrm_local
           DB_USER: hrm_local
           DB_PASSWORD: ${{ secrets.CI_DB_PASSWORD }}
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
 
   docker:
     name: Docker CI
@@ -106,6 +107,7 @@ jobs:
           echo "DB_PORT=5432" >> $GITHUB_ENV
           echo "BACKEND_PORT=8080" >> $GITHUB_ENV
           echo "FRONTEND_PORT=5173" >> $GITHUB_ENV
+          echo "JWT_SECRET=${{ secrets.JWT_SECRET }}" >> $GITHUB_ENV
 
       - name: Verify Docker version
         run: docker version
