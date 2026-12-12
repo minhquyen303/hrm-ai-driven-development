@@ -28,6 +28,7 @@ class ExecutionConfig:
     max_tokens_per_call: int
     quota_rpm: int
     quota_tpm: int
+    max_fix_loops: int = 3
 
 
 @dataclass
@@ -98,6 +99,7 @@ def load_config(config_path: Optional[Path] = None) -> AgentConfig:
             max_tokens_per_call=raw['execution']['max_tokens_per_call'],
             quota_rpm=raw['execution']['quota_rpm'],
             quota_tpm=raw['execution']['quota_tpm'],
+            max_fix_loops=raw['execution'].get('max_fix_loops', 3),
         ),
         security=SecurityConfig(
             workspace_root=raw['security']['workspace_root'],

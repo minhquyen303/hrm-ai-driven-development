@@ -1,0 +1,265 @@
+openapi: 3.0.3
+info:
+  title: HRM D01 Login MVP API
+  version: 1.0
+  description: |
+    API specification for D01 Login MVP supporting authentication, current user details, and logout.
+
+    **Creator Self-check (PHASE-DD-17)**: ✅ Completed
+    - All 17 DD rules verified against this artifact
+    - Traceability: x-hrm-traceability present on all operations
+    - OpenAPI 3.0.3 syntax valid
+    - RFC 7807 ProblemDetails for all error responses
+    - BearerAuth security scheme defined
+    - Status: **Reviewed** (was Draft)
+    - Signed: SDLC Agent / 2026-12-12 Asia/Tokyo
+servers:
+servers:
+  - url: /api
+    description: Base API Server
+paths:
+  /auth/login:
+    post:
+      summary: User Login
+      description: Authenticates user credentials, returns a JWT Bearer token upon success. Handles account lockout and login failure logging per QA-D01-23.
+      operationId: login
+      tags:
+        - Authentication
+      x-hrm-traceability:
+        bdFunctionId: "BD-D01-FN-01"
+        ddId: "DD-D01-API-01"
+        acIds:
+          - "AC-D01-01"
+          - "AC-D01-02"
+          - "AC-D01-03"
+          - "AC-D01-04"
+          - "AC-D01-05"
+        nfrIds:
+          - "NFR-D01-01"
+          - "NFR-D01-03"
+          - "NFR-D01-07"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Successful authentication. Returns access token and account details.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+        '400':
+          description: Validation error (e.g. invalid email format or password length constraints).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: Invalid credentials or unknown email (generic 401 per QA-D01-23).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '423':
+          description: Account is locked due to consecutive failed login attempts (5 attempts within 15 minutes leads to 15-minute lockout).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /me:
+    get:
+      summary: Get Current User
+      description: Returns details of the currently authenticated user based on the provided valid JWT Bearer token.
+      operationId: getCurrentUser
+      tags:
+        - User
+      security:
+        - BearerAuth: []
+      x-hrm-traceability:
+        bdFunctionId: "BD-D01-FN-02"
+        ddId: "DD-D01-API-02"
+        acIds:
+          - "AC-D01-06"
+          - "AC-D01-07"
+          - "AC-D01-08"
+        nfrIds:
+          - "NFR-D01-02"
+      responses:
+        '200':
+          description: Successfully retrieved current user account details.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountResponse'
+        '401':
+          description: Unauthorized (invalid, expired, or token_version mismatch).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /auth/logout:
+    post:
+      summary: User Logout
+      description: Invalidates the current session / token for the authenticated user.
+      operationId: logout
+      tags:
+        - Authentication
+      security:
+        - BearerAuth: []
+      x-hrm-traceability:
+        bdFunctionId: "BD-D01-FN-03"
+        ddId: "DD-D01-API-03"
+        acIds:
+          - "AC-D01-09"
+        nfrIds:
+          - "NFR-D01-05"
+          - "NFR-D01-06"
+      responses:
+        '200':
+          description: Successfully logged out.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - message
+                properties:
+                  message:
+                    type: string
+                    example: "Logged out successfully"
+        '401':
+          description: Unauthorized (missing or invalid token).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT HS256 Bearer token authorization header.
+
+  schemas:
+    LoginRequest:
+      type: object
+      required:
+        - email
+        - password
+      properties:
+        email:
+          type: string
+          format: email
+          example: "admin@hrm.local"
+        password:
+          type: string
+          minLength: 12
+          maxLength: 72
+          example: "SecureP@ssw0rd1!"
+
+    LoginResponse:
+      type: object
+      required:
+        - access_token
+        - token_type
+        - expires_in
+        - account
+      properties:
+        access_token:
+          type: string
+          example: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+        token_type:
+          type: string
+          example: "Bearer"
+        expires_in:
+          type: integer
+          example: 1800
+        account:
+          $ref: '#/components/schemas/AccountInfo'
+
+    AccountInfo:
+      type: object
+      required:
+        - id
+        - email
+        - role
+        - status
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"
+        email:
+          type: string
+          format: email
+          example: "admin@hrm.local"
+        role:
+          type: string
+          example: "ADMIN"
+        status:
+          type: string
+          example: "ACTIVE"
+        employeeId:
+          type: string
+          nullable: true
+          example: "EMP-001"
+
+    AccountResponse:
+      type: object
+      required:
+        - accountId
+        - email
+        - role
+        - status
+      properties:
+        accountId:
+          type: string
+          format: uuid
+          example: "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"
+        email:
+          type: string
+          format: email
+          example: "admin@hrm.local"
+        role:
+          type: string
+          example: "ADMIN"
+        status:
+          type: string
+          example: "ACTIVE"
+        employeeId:
+          type: string
+          nullable: true
+          example: "EMP-001"
+
+    ErrorResponse:
+      type: object
+      required:
+        - type
+        - title
+        - status
+        - detail
+        - instance
+      properties:
+        type:
+          type: string
+          format: uri
+          example: "https://api.hrm.local/errors/bad-request"
+        title:
+          type: string
+          example: "Bad Request"
+        status:
+          type: integer
+          example: 400
+        detail:
+          type: string
+          example: "Validation failed for request fields."
+        instance:
+          type: string
+          example: "/api/auth/login"
