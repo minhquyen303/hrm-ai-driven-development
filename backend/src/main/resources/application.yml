@@ -15,6 +15,9 @@ spring:
     enabled: true
     validate-on-migrate: true
     clean-disabled: true
+    locations: classpath:db/migration/d01
+jwt:
+  secret: ${JWT_SECRET:local-dev-secret-key-min-32-chars-long-for-testing}
 server:
   port: ${BACKEND_PORT:8080}
 management:
