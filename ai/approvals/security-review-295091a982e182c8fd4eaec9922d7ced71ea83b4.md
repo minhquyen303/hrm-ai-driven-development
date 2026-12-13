@@ -2,6 +2,7 @@
 
 **Date:** 2026-12-13 Asia/Tokyo  
 **Deploy SHA:** 295091a982e182c8fd4eaec9922d7ced71ea83b4  
+SHA: 295091a982e182c8fd4eaec9922d7ced71ea83b4  
 **Status:** PASS  
 **Review Type:** Security Approval for CD Deploy Demo
 
