@@ -57,8 +57,15 @@ jobs:
           echo "::error::Security approval required. Input 'security_approval' must be exactly 'APPROVE'."
           exit 1
 
+      # Checkout main branch to access security review artifact
+      # Must run before artifact check; workflow_dispatch targets main branch
+      - name: Checkout main branch for artifact verification
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
       # B-03: Verify security review artifact exists with PASS bound to exact SHA
-      # Runs at main branch tip (before checkout) so artifact committed after deploy SHA is visible
+      # Runs after checkout so artifact on main branch tip is visible
       - name: Verify security review artifact bound to deployment SHA
         run: |
           DEPLOY_SHA="${{ steps.validate-sha.outputs.sha_validated }}"
