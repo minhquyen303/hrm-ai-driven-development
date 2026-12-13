@@ -1,254 +1,179 @@
 # Basic Design — D01 Authentication & Authorization
 
-| Metadata          | Value                                                                                                                                                                                                                                                                                                                                                                          |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Document ID       | BD-D01-AUTH                                                                                                                                                                                                                                                                                                                                                                    |
-| Version           | 0.1                                                                                                                                                                                                                                                                                                                                                                            |
-| Status            | **Approved**                                                                                                                                                                                                                                                                                                                                                             |
-| Related Documents | RD-D01-AUTH (docs/rd/d01-auth-rd.md v0.1 **Approved**), PERM-D01-AUTH (docs/design/permission-matrix-d01.md v0.1 **Approved**), REQ-D01-AUTH (docs/requirements/d01-auth-requirement.md v0.2 **Approved**), QA-D01-AUTH (docs/qa/d01-auth-qa.md v0.2 **Approved**), ai/context/architecture.md, ai/context/tech-stack.md, ai/context/security-rules.md |
-| Domain / Scope    | D01 — Authentication & Authorization                                                                                                                                                                                                                                                                                                                                          |
-| Owner / Updated   | AI Assistant / 2026-12-06 Asia/Tokyo                                                                                                                                                                                                                                                                                                                                           |
-| Human Approval    | Project Owner (minhquyen3031994) / 2026-12-06 Asia/Tokyo                                                                                                                                                                                                                                                                                                                       |
+| Metadata | Value |
+| --- | --- |
+| Document ID | BD-D01-AUTH |
+| Version | 0.2 |
+| Status | **Draft** |
+| Related Documents | RD-D01-AUTH v0.1 (docs/rd/d01-auth-rd.md), REQ-D01-AUTH v0.2, QA-D01-AUTH v0.2, PERM-D01-AUTH v0.1, RR-RD-D01-AUTH-001 findings, QA-D01-23, ai/context/tech-stack.md, ai/rules/global/architecture-rules.md, ai/rules/global/security-rules.md |
+| Domain / Scope | D01 — Authentication & Authorization |
+| Owner / Updated | SDLC Agent / 2026-12-11 Asia/Tokyo |
+| Human Approval | Pending Independent Review & Human Approval |
 
-> TEMPLATE v1 — Pending Human Approval. Sao chép sang vị trí artifact thích hợp, thay metadata/placeholder; không ghi đè template. ID là placeholder, không áp chuẩn ID toàn dự án. N/A cần lý do; thiếu thông tin ghi Pending/Q&A. Không dữ liệu thật hoặc secret.
-> Áp dụng Quality Gates, SDLC Rules và traceability matrix.
-
-## 1. Mục tiêu và Coverage RD
-
-| BD ID     | RD / NFR ID                                                         | Thành phần / Trách nhiệm                                                    | Quyết định / ADR                                                                               |
-| --------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| BD-D01-01 | RD-D01-01, RD-D01-03, RD-D01-06, NFR-D01-01, NFR-D01-02, NFR-D01-03 | Auth Module: Login, JWT issuance/validation, Brute-force protection             | Spring Security + JWT (HS256), BCrypt cost=12                                                     |
-| BD-D01-02 | RD-D01-02, RD-D01-04, RD-D01-16, NFR-D01-06                         | Authorization Module: RBAC + Data Scope enforcement, Permission Matrix          | PERM-D01-AUTH v0.1; Spring Security method security                                               |
-| BD-D01-03 | RD-D01-05, RD-D01-10, NFR-D01-05, NFR-D01-06                        | Audit Module: Login/Logout audit, Token version invalidation                    | Application log (30d), no blacklist, token_version++ on disable                                   |
-| BD-D01-04 | RD-D01-07, RD-D01-18, RD-D01-19, RD-D01-20, RD-D01-21               | Account Data Module: Account schema, D02/D03 cross-domain FK                    | PostgreSQL, Flyway migration, D02.employees.account_id FK, D03.departments.manager_employee_id FK |
-| BD-D01-05 | RD-D01-08, NFR-D01-04                                               | Demo/Seed Module: 3 demo accounts, env var passwords, local/test only           | Separate seed script, idempotent, conditional on profile                                          |
-| BD-D01-06 | RD-D01-09, RD-D01-11, RD-D01-12, NFR-D01-04, NFR-D01-07             | Security Config: Public endpoints, HTTPS production, CORS, CSP, Password policy | Spring Security filter chain; CORS config; CSP headers                                            |
-| BD-D01-07 | RD-D01-12                                                           | Out of Scope Enforcement: No forgot password, no registration, no MFA           | Explicit 404/403 for Out of Scope endpoints                                                       |
+> **MANDATORY GOVERNANCE NOTE**: This document is Basic Design (BD) version 0.2 for D01 Login MVP, created under MVP Standard governance. It incorporates required updates from RR-RD-D01-AUTH-001 findings and QA-D01-23. It contains function-driven architecture, screen/flow designs, database schema design, API overviews, authorization models, security mechanisms, and traceability. It remains Draft until independent review and Human Approval are evidenced.
 
 ---
 
-## 2. Kiến trúc và Ranh giới
+## 1. System Architecture & Component Design (BD-D01-01)
 
-### 2.1 Module Structure (Modular Monolith)
+### 1.1 Architecture Context
+D01 Authentication & Authorization is built as part of the HRM Modular Monolith backend (Spring Boot 3.5.16, Java 21) and React 19 / TypeScript 5.9.3 Single Page Application (SPA), communicating via REST API (OpenAPI 3.0 contract-first). Data persistence is handled by PostgreSQL 17 via Spring Data JPA and Flyway migrations.
 
-```mermaid
-flowchart LR
-    subgraph Frontend["Frontend (React + TS)"]
-        UI_Login["Login Page"]
-        UI_Me["Profile / Me"]
-        UI_Admin["Admin Console"]
-    end
+### 1.2 Authentication & Login Flow (BD-D01-01)
+- **Endpoint**: `POST /api/auth/login` (Public, no authentication required per REQ-D01-12 / RD-D01-09).
+- **Request Payload**: `{ "email": "string", "password": "string" }`
+- **Validation**:
+  - Email format validation; password length between 12 and 72 bytes UTF-8 (REQ-D01-15, NFR-D01-07).
+- **Processing Logic (incorporating QA-D01-23 Option A)**:
+  1. Lookup account by email (case-insensitive query).
+  2. **Unknown email handling**:
+     - Log audit event `LOGIN_FAILED` with `account_id = null`, `email` (or hashed/masked per security rules), and timestamp.
+     - Return generic HTTP `401 Unauthorized` `{ "error": "Invalid email or password" }`.
+     - **No persistent rate-limiting counter** for unknown emails to prevent resource exhaustion / enumeration denial of service.
+  3. **Existing accounts**:
+     - Check account status (`status = ACTIVE`). If inactive, return `403 Forbidden` and log audit `LOGIN_FAILED`.
+     - Check lockout status (`locked_until < now`). If currently locked (`locked_until >= now`), return `423 Locked` and log audit `LOGIN_FAILED`.
+     - Verify password using BCrypt with cost factor 12 (`BCrypt.checkpw(password, password_hash)` per BR-D01-01 / REQ-D01-09).
+     - **If password verification fails**:
+       - Increment `failed_login_count` by 1.
+       - If `failed_login_window_start` is null, set `failed_login_window_start = now`.
+       - If `failed_login_count >= 5` within the 15-minute window (`now - failed_login_window_start <= 15 minutes`), set `locked_until = now + 15 minutes` (brute-force lockout per REQ-D01-11 / BR-D01-02).
+       - Log audit event `LOGIN_FAILED` with `account_id`, timestamp, and reason.
+       - Return HTTP `401 Unauthorized` (or `423 Locked` if newly locked).
+     - **If password verification succeeds**:
+       - Reset `failed_login_count = 0`, `failed_login_window_start = null`, `locked_until = null`.
+       - Update `last_login_at = now`.
+       - Generate JWT Access Token (HS256 signature, 30-minute TTL, claims: `sub` = accountId, `email`, `role`, `token_version`).
+       - Log audit event `LOGIN_SUCCESS` with `accountId`, timestamp.
+       - Return HTTP `200 OK` with `{ "access_token": "...", "token_type": "Bearer", "expires_in": 1800, "account": { ... } }`.
 
-    subgraph Backend["Backend (Spring Boot Modular Monolith)"]
-        subgraph D01Auth["d01-auth Module"]
-            AuthCtrl["AuthController<br/>POST /api/auth/login<br/>POST /api/auth/logout"]
-            MeCtrl["MeController<br/>GET /api/me"]
-            AuthSvc["AuthService<br/>login, validate, logout"]
-            JwtSvc["JwtService<br/>issue, parse, validate"]
-            BruteSvc["BruteForceService<br/>check, record, reset"]
-            AuthzSvc["AuthorizationService<br/>checkPermission, checkDataScope"]
-            AuditSvc["AuditService<br/>logLogin, logLogout"]
-            AccountSvc["AccountService<br/>find, updateStatus, tokenVersion"]
-            SeedSvc["DemoSeedService<br/>seedDemoAccounts"]
-        end
+---
 
-        subgraph D02Emp["d02-employee Module (Future)"]
-            EmpSvc["EmployeeService<br/>(reads account_id FK)"]
-        end
+## 2. Logout Flow & Audit Log Structure (BD-D01-03)
 
-        subgraph D03Org["d03-organization Module (Future)"]
-            DeptSvc["DepartmentService<br/>(manager_employee_id FK)"]
-        end
+### 2.1 Logout Flow (BD-D01-03)
+- **Endpoint**: `POST /api/auth/logout` (Authenticated via Bearer token).
+- **Processing Logic**:
+  1. Extract and validate JWT from `Authorization: Bearer <token>` header (signature, expiration, `token_version` check).
+  2. Record audit log entry.
+  3. Return HTTP `200 OK` `{ "message": "Logged out successfully" }`.
+  4. Client-side: Clear JWT token from memory/local storage and redirect to login.
+  - *Note*: Stateless JWT; no server-side token blacklist is required per REQ-D01-14 / BR-D01-10; token invalidation is handled via client clearing and `token_version` rotation on account disable.
 
-        SecConfig["SecurityConfig<br/>filter chain, CORS, CSP"]
-        JwtFilter["JwtAuthenticationFilter"]
-        MethodSec["@EnableMethodSecurity<br/>@PreAuthorize"]
-    end
-
-    subgraph DB["PostgreSQL"]
-        AccTbl["accounts<br/>(id, email, password_hash, role, status, token_version, failed_login_*)"]
-        AuditTbl["audit_logs<br/>(event, account_id, timestamp, request_id)"]
-        EmpTbl["employees<br/>(id, account_id FK UNIQUE nullable, manager_id, ...)"]
-        DeptTbl["departments<br/>(id, manager_employee_id FK → employees.id, ...)"]
-    end
-
-    UI_Login --> AuthCtrl
-    UI_Me --> MeCtrl
-    UI_Admin -.-> AuthCtrl
-    UI_Admin -.-> MeCtrl
-
-    AuthCtrl --> AuthSvc
-    MeCtrl --> AuthSvc
-    AuthCtrl --> JwtSvc
-    AuthSvc --> BruteSvc
-    AuthSvc --> AccountSvc
-    AuthSvc --> AuditSvc
-    MeCtrl --> AuthzSvc
-    AuthzSvc --> AccountSvc
-    AuthzSvc -.-> EmpSvc
-    AuthzSvc -.-> DeptSvc
-
-    JwtFilter --> JwtSvc
-    JwtFilter --> AccountSvc
-    JwtFilter --> AuthzSvc
-
-    MethodSec --> AuthzSvc
-
-    AccountSvc --> AccTbl
-    AuditSvc --> AuditTbl
-    EmpSvc --> EmpTbl
-    DeptSvc --> DeptTbl
-
-    SeedSvc --> AccTbl
+### 2.2 Audit Log Entry Structure (FIND-01 / REQ-D01-13)
+All security-relevant events (`LOGIN_SUCCESS`, `LOGIN_FAILED`, `LOGOUT`) are recorded to the application audit log with the following standardized JSON/structured log structure:
+```json
+{
+  "event": "LOGIN_SUCCESS | LOGIN_FAILED | LOGOUT",
+  "accountId": "UUID or null (for unknown email failures)",
+  "email": "masked or provided email (no plaintext passwords)",
+  "timestamp": "2026-12-11T08:00:00Z",
+  "requestId": "optional correlation ID for tracing",
+  "ipAddress": "client IP (anonymized where required)",
+  "userAgent": "client user agent string"
+}
 ```
 
-### 2.2 Module Ownership & Dependencies
+---
 
-| Module                              | Owns                                                                          | Exposes (Interface)                                                                             | Depends On                                |
-| ----------------------------------- | ----------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- | ----------------------------------------- |
-| **d01-auth**                  | accounts, audit_logs tables; login, JWT, authz, brute-force, audit, demo seed | `AuthService`, `JwtService`, `AuthorizationService`, `AccountService`, `AuditService` | Spring Security, JJWT, BCrypt, PostgreSQL |
-| **d02-employee** (future)     | employees table                                                               | `EmployeeService` (read account_id FK)                                                        | d01-auth: AccountService (read-only)      |
-| **d03-organization** (future) | departments table                                                             | `DepartmentService` (read manager_employee_id FK)                                             | d02-employee: EmployeeService (read-only) |
+## 3. Account Status & Token Version Management (BD-D01-05)
 
-**Key Principle**: D01 owns authentication & authorization logic. D02/D03 own their domain data but reference D01 via FK. D01 does **not** call D02/D03 directly — AuthorizationService uses Account entity only; data scope checks for Manager/Employee are implemented via repository queries joining D02/D03 tables (owned by D01 for authz purposes, or via cross-module query service).
+### 3.1 Account Status Transition & Token Invalidation (FIND-02 / REQ-D01-14, REQ-D01-19)
+- **Statuses**: `ACTIVE`, `INACTIVE`.
+- **Disable Operation (`ACTIVE` → `INACTIVE`)**:
+  - When an account is disabled by an administrator, the backend updates `status = INACTIVE` and **increments `token_version` by 1** (`token_version = token_version + 1`).
+  - As a result, any existing JWT issued prior to the disable operation contains an old `token_version` that no longer matches the database `token_version`. Subsequent requests using that JWT will fail the `token_version` check and return HTTP `401 Unauthorized` (BR-D01-07 / AC-D01-08).
+- **Enable Operation (`INACTIVE` → `ACTIVE`) (FIND-02 Clarification)**:
+  - When an account is re-enabled (`INACTIVE` to `ACTIVE`), **`token_version` does NOT change** (remains at its current value). Only disable/invalidation actions increment `token_version`.
 
 ---
 
-## 3. Thiết kế Tổng thể
+## 4. Authorization & Permission Matrix Reference (BD-D01-04)
 
-### 3.1 Luồng, API Boundary, Dữ liệu, Quyền, Lỗi, Transaction
+### 4.1 RBAC Roles & Permission Matrix Reference (FIND-03 / REQ-D01-02, REQ-D01-16)
+- **Roles**: `ADMIN`, `MANAGER`, `EMPLOYEE` (Single role per account per BR-D01-04).
+- **Resource Groups Reference**: As defined in `PERM-D01-AUTH` Sec 3-9, authorization enforcement covers the following resource groups:
+  1. **Employee** (`/api/employees/**`)
+  2. **Department** (`/api/departments/**`)
+  3. **Position** (`/api/positions/**`)
+  4. **Request** (`/api/requests/**` - Leave/Overtime/etc.)
+  5. **Profile / Account** (`/api/me`, `/api/accounts/**`)
+  6. **Auth** (`/api/auth/**`)
+  7. **Audit Log** (`/api/audit-logs/**`)
 
-| BD ID               | Luồng / UI / API Boundary                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | Dữ liệu Logic / Owner                                                                                                                                                                                                                                                                                                                                                                                                                     | Quyền / Lỗi / Transaction                                                                                                                                                                                        | RD ID              |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------ |
-| **BD-D01-01** | **Login Flow**1. Client → POST /api/auth/login {email, password}2. AuthController → AuthService.login()3. AuthService → BruteForceService.checkLock()4. AuthService → AccountService.findByEmailIgnoreCase()5. AuthService → BCrypt.verify()6. Success: JwtService.issue() → JWT; AccountService.updateLastLoginResetFail(); AuditService.logLoginSuccess()7. Fail: AccountService.incrementFailedLogin(); BruteForceService.maybeLock(); AuditService.logLoginFailed()8. Return JWT or error                      | **Input**: email (CI unique), password (12-72 bytes)**Output**: JWT {access_token, token_type: Bearer, expires_in: 1800}**Owner**: d01-auth (accounts table)**Reads**: accounts (email, password_hash, role, status, token_version, failed_login_count, failed_login_window_start, locked_until)**Writes**: accounts (last_login_at, failed_login_count, failed_login_window_start, locked_until), audit_logs | **Permission**: Anonymous (public endpoint)**Errors**: 400 (validation), 401 (invalid creds/inactive), 423 (locked)**Transaction**: Single DB transaction for account updates + audit log insert | RD-D01-01,03,06,11 |
-| **BD-D01-02** | **Get Current User**1. Client → GET /api/me (Authorization: Bearer)2. JwtFilter → JwtService.validate() → extract claims3. JwtFilter → AccountService.findByIdAndTokenVersion()4. MeController → MeService.getCurrentUser() → {accountId, email, role, status, employeeId?}                                                                                                                                                                                                                                        | **Input**: JWT (sub=accountId, role, token_version, exp)**Output**: accountId, email, role, status, employeeId (nullable)**Owner**: d01-auth (accounts table)**Reads**: accounts (id, email, role, status, employeeId, token_version)                                                                                                                                                                               | **Permission**: Authenticated (any role)**Errors**: 401 (invalid/expired token, token_version mismatch, inactive account)**Transaction**: Read-only                                              | RD-D01-06          |
-| **BD-D01-03** | **Logout Flow**1. Client → POST /api/auth/logout (Authorization: Bearer)2. JwtFilter validates token3. AuthController → AuthService.logout() → AuditService.logLogout()4. Return 200 OK; Client clears token                                                                                                                                                                                                                                                                                                          | **Input**: JWT**Output**: 200 OK + audit_logs entry**Owner**: d01-auth (audit_logs table)**Writes**: audit_logs (event=LOGOUT, account_id, timestamp, request_id)                                                                                                                                                                                                                                                   | **Permission**: Authenticated**Errors**: 401 (invalid token)**Transaction**: Audit log insert                                                                                                    | RD-D01-05          |
-| **BD-D01-04** | **Authorization Enforcement (per request)**1. JwtFilter validates JWT → sets SecurityContext (Authentication with role, accountId, token_version)2. For protected endpoints: MethodSecurity @PreAuthorize calls AuthorizationService.checkPermission(resource, action)3. AuthorizationService: reads Permission Matrix rules (static config), evaluates role + data scope4. Data Scope: if Manager → join D02.employees + D03.departments to filter managed; if Employee → filter self5. Pass → proceed; Fail → 403 | **Input**: Authentication (role, accountId), HttpServletRequest (method, path)**Owner**: d01-auth (AuthorizationService)**Reads**: accounts (role, status, token_version), employees (id, account_id, manager_id), departments (id, manager_employee_id)                                                                                                                                                                  | **Permission**: Role-based + Data-scope (PERM-D01-AUTH)**Errors**: 401 (unauthenticated), 403 (unauthorized/resource not in scope)**Transaction**: Read-only                                     | RD-D01-04,09       |
-| **BD-D01-05** | **Account Status Management (Internal/Admin)**1. Admin action (future D02) → AccountService.updateStatus(accountId, status)2. If status = INACTIVE: account.token_version++3. Save account4. Subsequent JWT validation fails on token_version mismatch                                                                                                                                                                                                                                                                  | **Input**: accountId, newStatus (ACTIVE/INACTIVE)**Owner**: d01-auth (accounts table)**Writes**: accounts (status, token_version)                                                                                                                                                                                                                                                                                         | **Permission**: Admin (future D02 function)**Errors**: 404 (account not found)**Transaction**: Single update                                                                                     | RD-D01-07,10       |
-| **BD-D01-06** | **Demo Account Seeding (Startup, local/test profile)**1. Spring Boot profile check (local/test only)2. DemoSeedService.run() reads env vars: DEMO_ADMIN_PASSWORD, DEMO_MANAGER_PASSWORD, DEMO_EMPLOYEE_PASSWORD3. For each role: BCrypt.hash(password, cost=12) → insert accounts (email=admin@demo, manager@demo, employee@demo; role; status=ACTIVE; token_version=1)4. Idempotent: upsert on email                                                                                                                   | **Input**: 3 env var passwords**Owner**: d01-auth (accounts table)**Writes**: accounts (3 rows)                                                                                                                                                                                                                                                                                                                           | **Permission**: Internal (startup)**Errors**: Log warning if env vars missing; skip seed**Transaction**: 3 inserts/upserts                                                                       | RD-D01-08          |
-| **BD-D01-07** | **Security Configuration**- Public endpoints: POST /api/auth/login, GET /api/health- All others: authenticated + authorized- CORS: configured allowed origins (config prop)- CSP: restrictive headers- HTTPS: enforced in production (Spring Security requiresChannel)- Password validation: @Size(min=12, max=72) on login DTO                                                                                                                                                                                          | **Config**: SecurityFilterChain, CorsConfigurationSource, PasswordEncoder (BCrypt cost=12), JwtDecoder/Encoder (HS256)                                                                                                                                                                                                                                                                                                                | **NFR**: NFR-D01-02,03,04,07                                                                                                                                                                                 | RD-D01-09,11,12    |
-
----
-
-### 3.2 Data Model (Logical)
-
-#### accounts (D01 owned)
-
-| Column                    | Type         | Constraints                                                         | Description                            |
-| ------------------------- | ------------ | ------------------------------------------------------------------- | -------------------------------------- |
-| id                        | BIGSERIAL    | PK                                                                  | Surrogate key                          |
-| email                     | VARCHAR(255) | NOT NULL, UNIQUE (CI via citext or lower index)                     | Login identifier                       |
-| password_hash             | VARCHAR(72)  | NOT NULL                                                            | BCrypt hash (cost=12, 60 chars + salt) |
-| role                      | VARCHAR(20)  | NOT NULL, CHECK (role IN ('ADMIN','MANAGER','EMPLOYEE'))            | Single role per account                |
-| status                    | VARCHAR(20)  | NOT NULL, DEFAULT 'ACTIVE', CHECK (status IN ('ACTIVE','INACTIVE')) | Account status                         |
-| employee_id               | BIGINT       | NULLABLE, UNIQUE                                                    | FK to D02.employees.id (optional 1-1)  |
-| token_version             | INTEGER      | NOT NULL, DEFAULT 1                                                 | Incremented on disable                 |
-| failed_login_count        | INTEGER      | NOT NULL, DEFAULT 0                                                 | Brute-force counter                    |
-| failed_login_window_start | TIMESTAMPTZ  | NULLABLE                                                            | Window start for 15min                 |
-| locked_until              | TIMESTAMPTZ  | NULLABLE                                                            | Lockout expiry                         |
-| last_login_at             | TIMESTAMPTZ  | NULLABLE                                                            | Last successful login                  |
-| created_at                | TIMESTAMPTZ  | NOT NULL, DEFAULT now()                                             |                                        |
-| updated_at                | TIMESTAMPTZ  | NOT NULL, DEFAULT now()                                             | Auto-updated                           |
-
-**Indexes**: unique lower(email), idx_accounts_status, idx_accounts_employee_id
-
-#### audit_logs (D01 owned)
-
-| Column     | Type         | Constraints             | Description                                                 |
-| ---------- | ------------ | ----------------------- | ----------------------------------------------------------- |
-| id         | BIGSERIAL    | PK                      |                                                             |
-| event      | VARCHAR(50)  | NOT NULL                | LOGIN_SUCCESS, LOGIN_FAILED, LOGOUT                         |
-| account_id | BIGINT       | NULLABLE                | FK to accounts.id (nullable for failed login unknown email) |
-| request_id | VARCHAR(100) | NULLABLE                | Correlation ID                                              |
-| ip_address | VARCHAR(45)  | NULLABLE                | Client IP                                                   |
-| user_agent | TEXT         | NULLABLE                |                                                             |
-| metadata   | JSONB        | NULLABLE                | Extensible (e.g., failure_reason)                           |
-| created_at | TIMESTAMPTZ  | NOT NULL, DEFAULT now() |                                                             |
-
-**Retention**: Application-level 30 days (scheduled cleanup job or partitioned table). No password/JWT in metadata.
-
-#### Cross-domain references (read-only for D01 authz)
-
-| Table (Owner)             | Columns Used by D01                                                               | Purpose                                                                                         |
-| ------------------------- | --------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| **D02.employees**   | id, account_id (FK→accounts.id, UNIQUE, nullable), manager_id (FK→employees.id) | Data scope: Manager's managed employees = employees where manager_id = current_user.employee_id |
-| **D03.departments** | id, manager_employee_id (FK→employees.id)                                        | Manager assignment: department.manager_employee_id = manager's employee.id                      |
+### 4.2 Data Scope Enforcement (FIND-04 / REQ-D01-24)
+- **Admin**: Global access across all domains and data scopes.
+- **Manager**: Scoped access to **Managed Employees** and their direct data/requests.
+  - *Managed Employees definition per QA-D01-21 (Pending)*: Employees belonging to departments where the manager is designated as `manager_employee_id` in D03 Departments.
+- **Employee**: Self-service access restricted strictly to own profile (`/api/me`) and own records.
 
 ---
 
-## 4. NFR và Lựa chọn
+## 5. Security & NFR-D01-04 Infrastructure Note (BD-D01-05)
 
-| NFR / RD ID                                                                                | Phương án đáp ứng                                                                                                                                                    | Dependency / Rủi ro                                                                          | ADR / Q&A |
-| ------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- | --------- |
-| **NFR-D01-01** (BCrypt cost=12)                                                      | Spring Security `BCryptPasswordEncoder(12)`                                                                                                                              | CPU cost ~100-300ms per hash; acceptable for login                                            | QA-D01-01 |
-| **NFR-D01-02** (JWT HS256, 30min, no refresh, key ≥256-bit env)                     | `jjwt` library; signing key from `JWT_SIGNING_KEY` env var (base64, 32+ bytes); AWS Secrets Manager in prod                                                            | Key rotation manual (no JWKS); token cannot be revoked before expiry except via token_version | QA-D01-02 |
-| **NFR-D01-03** (Brute-force 5/15min→15min lockout)                                  | BruteForceService with sliding window (failed_login_window_start, failed_login_count); lockout sets locked_until                                                           | Distributed: if multiple instances, need shared DB (OK, single DB); no Redis needed           | QA-D01-03 |
-| **NFR-D01-04** (HTTPS prod, Bearer, CORS, CSP)                                       | `server.ssl.enabled=true` in prod profile; `SecurityFilterChain` requiresChannel HTTPS; `CorsConfigurationSource` from config; `ContentSecurityPolicyHeaderWriter` | Local HTTP allowed via profile; CORS origins configurable; CSP strict                         | QA-D01-04 |
-| **NFR-D01-05** (Audit log 30d, app log, no secrets)                                  | AuditService writes to audit_logs table; scheduled `@Scheduled` cleanup job (cron daily) deletes >30d; structured logging (JSON) to stdout → CloudWatch                 | 30d retention at app level; CloudWatch retention separate; ensure no PII in metadata          | QA-D01-05 |
-| **NFR-D01-06** (Logout client clear + audit; disable→token_version++; no blacklist) | Implemented in AuthService.logout() + AccountService.disable(); JwtFilter checks token_version on every request                                                            | Token valid until expiry if not disabled; no immediate revocation without blacklist           | QA-D01-06 |
-| **NFR-D01-07** (Password min 12, max 72 bytes, no complexity)                        | `@Size(min=12, max=72)` on LoginRequest.password; BCrypt 72-byte limit enforced by encoder                                                                               | Client must enforce UTF-8 byte length; server validates                                       | QA-D01-07 |
+### 5.1 Transport Security (FIND-05 / NFR-D01-04)
+- **Local / Development Environment**: HTTP is explicitly allowed for local Docker Compose and developer environments (`http://localhost:8080`, `http://localhost:5173`).
+- **Production Environment (AWS)**: HTTPS is strictly mandatory for all production traffic, terminated via Application Load Balancer (ALB) or CloudFront with TLS 1.2+, secure cookies, CORS allowlist, and security headers (HSTS, CSP, X-Content-Type-Options, X-Frame-Options).
 
 ---
 
-## 5. Traceability: RD ↔ BD ↔ DD
+## 6. Demo Account Seeding Use Case (BD-D01-07)
 
-```mermaid
-flowchart LR
-    REQ[REQ-D01-AUTH v0.2] <--> QA[QA-D01-AUTH v0.2]
-    QA --> RD[RD-D01-AUTH v0.1]
-    RD --> BD[BD-D01-AUTH v0.1]
-    BD --> DD[DD-D01-AUTH Pending]
-    DD --> API[OpenAPI Spec Pending]
-    DD --> MIG[Flyway Migration Pending]
-    BD -.-> PERM[PERM-D01-AUTH v0.1]
-```
-
-| RD ID     | BD ID(s)             | DD Target                                                  | API Target                   | Migration Target                                |
-| --------- | -------------------- | ---------------------------------------------------------- | ---------------------------- | ----------------------------------------------- |
-| RD-D01-01 | BD-D01-01            | AuthController, AuthService, JwtService, BruteForceService | POST /api/auth/login         | V1__create_accounts_table.sql                   |
-| RD-D01-02 | BD-D01-02            | AuthorizationService (role check)                          | N/A (internal)               | N/A                                             |
-| RD-D01-03 | BD-D01-01            | BruteForceService, AccountService (failed_login_*)         | N/A                          | V1__create_accounts_table.sql (columns)         |
-| RD-D01-04 | BD-D01-02, BD-D01-04 | AuthorizationService (permission matrix + data scope)      | All protected endpoints      | N/A                                             |
-| RD-D01-05 | BD-D01-03            | AuthController.logout, AuditService                        | POST /api/auth/logout        | V2__create_audit_logs_table.sql                 |
-| RD-D01-06 | BD-D01-02            | MeController, JwtFilter, AccountService                    | GET /api/me                  | N/A                                             |
-| RD-D01-07 | BD-D01-04, BD-D01-05 | AccountService, AccountRepository                          | Admin endpoints (future D02) | V1__create_accounts_table.sql                   |
-| RD-D01-08 | BD-D01-06            | DemoSeedService (ConditionalOnProfile)                     | N/A                          | V3__seed_demo_accounts.sql (or separate script) |
-| RD-D01-09 | BD-D01-07            | SecurityConfig, JwtFilter                                  | All endpoints                | N/A                                             |
-| RD-D01-10 | BD-D01-03, BD-D01-05 | AuditService, AccountService.token_version                 | N/A                          | V1, V2                                          |
-| RD-D01-11 | BD-D01-07            | SecurityConfig (PasswordEncoder)                           | N/A                          | N/A                                             |
-| RD-D01-12 | BD-D01-07            | Explicit 404 for Out of Scope paths                        | N/A                          | N/A                                             |
+### 6.1 Demo Account Seeding Flow (FIND-06 / REQ-D01-22)
+To facilitate local testing, evaluation, and demo environments without hardcoding credentials:
+- **Execution Mechanism**: Spring Boot `CommandLineRunner` or Flyway post-migration script executed on application startup when enabled for local/test profiles.
+- **Flow**:
+  1. Read configuration / environment variables (`DEMO_ADMIN_PASSWORD`, `DEMO_MANAGER_PASSWORD`, `DEMO_EMPLOYEE_PASSWORD`). If environment variables are missing, fallback to secure generated defaults or skip seeding in production.
+  2. Compute BCrypt hash (cost factor 12) for each password.
+  3. **Upsert 3 accounts** idempotently based on email lookup:
+     - `admin@demo` -> Role: `ADMIN`, Status: `ACTIVE`
+     - `manager@demo` -> Role: `MANAGER`, Status: `ACTIVE`
+     - `employee@demo` -> Role: `EMPLOYEE`, Status: `ACTIVE`
+  4. Ensure idempotency: If the account email already exists, update password hash and role if configuration changed; do not duplicate rows on application restart.
+  5. Log seeding completion to application log (without printing plaintext passwords).
 
 ---
 
-## 6. Phụ thuộc Cross-Domain & Impact Analysis
+## 7. Database Schema Overview (D01 Core Accounts)
 
-| Dependency                   | Direction                                                              | BD Impact                                                                                                           | DD Impact                                                           | Status                             |
-| ---------------------------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- | ---------------------------------- |
-| **D02 (Employee)**     | D01 reads D02.employees (account_id, manager_id) for data scope        | AuthorizationService needs read access to D02 tables; D02 must create employees table first or same migration phase | Flyway: D02 migration before D01 authz queries, or same transaction | Documented in PERM-D01-AUTH Sec 12 |
-| **D03 (Organization)** | D01 reads D03.departments (manager_employee_id) for Manager assignment | AuthorizationService joins D03 to resolve managed employees                                                         | Flyway: D03 migration before D01 authz queries                      | Documented in PERM-D01-AUTH Sec 12 |
-| **D01 → D02**         | D02.employees.account_id FK → accounts.id (UNIQUE, nullable)          | D02 owns FK; D01 does not write it (no auto-create)                                                                 | D02 migration creates FK after accounts table exists                | QA-D01-12                          |
-| **D01 → D03**         | D03.departments.manager_employee_id FK → D02.employees.id             | D03 owns FK; D01 reads for data scope                                                                               | D03 migration creates FK after D02 employees                        | QA-D01-13                          |
-
-**No breaking changes to D02/D03 contracts** — D01 only reads. D02/D03 migrations must run before D01 authz queries are exercised.
-
----
-
-## 7. Lựa chọn chưa chốt (Proposal / Q&A)
-
-| ID                    | Chủ đề                        | Mô tả                                                                                                                                                                                | Cần quyết định                                                |
-| --------------------- | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
-| **PROP-D01-01** | JWT Signing Key Rotation         | Hiện tại: manual rotation via env var redeploy. Phase 2: JWKS endpoint + automatic rotation?                                                                                         | Deferred to Phase 2 (Out of Scope D01)                            |
-| **PROP-D01-02** | Audit Log Storage                | Hiện tại: PostgreSQL table + 30d cleanup. Production: CloudWatch Logs integration?                                                                                                   | ADR needed before DD if schema changes                            |
-| **PROP-D01-03** | Data Scope Query Strategy        | Option A: AuthorizationService joins D02/D03 tables directly (simple, couples modules). Option B: D02/D03 expose `findManagedEmployeeIds(accountId)` interface (cleaner, more work). | Decision needed before DD; Option A for MVP, Option B for Phase 2 |
-| **PROP-D01-04** | Concurrent Session Limit         | Out of Scope D01 (REQ-D01-42). Phase 2: track active sessions per account?                                                                                                             | Deferred                                                          |
-| **PROP-D01-05** | Password Strength Meter (Client) | Out of Scope D01 (no complexity enforcement). Client-side UI only.                                                                                                                     | No BD impact                                                      |
+| Table Name | Column Name | Type | Constraints | Description |
+| --- | --- | --- | --- | --- |
+| `accounts` | `id` | UUID | PK, DEFAULT gen_random_uuid() | Unique account identifier |
+| | `email` | VARCHAR(255) | UNIQUE (Case-Insensitive), NOT NULL | User email address |
+| | `password_hash` | VARCHAR(255) | NOT NULL | BCrypt hash (cost=12) |
+| | `role` | VARCHAR(50) | NOT NULL, CHECK (role IN ('ADMIN','MANAGER','EMPLOYEE')) | Single role per account |
+| | `status` | VARCHAR(50) | NOT NULL, DEFAULT 'ACTIVE', CHECK (status IN ('ACTIVE','INACTIVE')) | Account status |
+| | `token_version` | INT | NOT NULL, DEFAULT 0 | Incremented on disable for JWT invalidation |
+| | `failed_login_count` | INT | NOT NULL, DEFAULT 0 | Consecutive failed login attempts counter |
+| | `failed_login_window_start`| TIMESTAMP | NULL | Window start time for brute-force tracking |
+| | `locked_until` | TIMESTAMP | NULL | Lockout expiry timestamp |
+| | `last_login_at` | TIMESTAMP | NULL | Timestamp of last successful login |
+| | `created_at` | TIMESTAMP | NOT NULL, DEFAULT CURRENT_TIMESTAMP | Creation timestamp |
+| | `updated_at` | TIMESTAMP | NOT NULL, DEFAULT CURRENT_TIMESTAMP | Last update timestamp |
 
 ---
 
-## 8. Review và Human Approval Record
+## 8. Traceability Matrix (RD-D01 to BD-D01)
 
-| AI Review / Target Version | Human Decision    | Approver                         | Thời điểm + Múi giờ | Evidence / Phạm vi                                                                                                                                                 |
-| -------------------------- | ----------------- | -------------------------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Pending (this draft v0.1)  | **Approve** | Project Owner (minhquyen3031994) | 2026-12-06 Asia/Tokyo    | Full BD-D01-AUTH v0.1 — 7 BD IDs, module architecture, 7 flow designs, data model, 7 NFR mappings, traceability RD↔BD↔DD, cross-domain dependencies, 5 proposals |
+| RD ID | Requirement ID | BD Section | Design Feature / Mechanism | Status |
+| --- | --- | --- | --- | --- |
+| RD-D01-01 | REQ-D01-01, 09 | Sec 1.2 | Login flow, BCrypt cost=12, POST /api/auth/login | Draft |
+| RD-D01-02 | REQ-D01-02, 17 | Sec 4.1 | 3 Roles (ADMIN, MANAGER, EMPLOYEE), single role | Draft |
+| RD-D01-03 | REQ-D01-03, 11 | Sec 1.2 | Brute-force protection: 5 attempts/15min -> 15min lockout | Draft |
+| RD-D01-04 | REQ-D01-04, 16, 24 | Sec 4.1, 4.2 | RBAC resource groups & Data Scope (Admin/Manager/Employee) | Draft |
+| RD-D01-05 | REQ-D01-05, 14 | Sec 2.1 | Logout flow, client clear + audit log | Draft |
+| RD-D01-06 | REQ-D01-06, 10, 18 | Sec 1.2, 1.3 | JWT HS256, 30min TTL, /api/me response | Draft |
+| RD-D01-07 | REQ-D01-07, 19, 20, 21 | Sec 3.1, Sec 7 | Account schema, token_version invalidation, FK references | Draft |
+| RD-D01-08 | REQ-D01-22 | Sec 6.1 | Demo Account Seeding UC (env vars, bcrypt, upsert 3 accounts) | Draft |
+| RD-D01-09 | REQ-D01-12, 23 | Sec 1.2, 5.1 | Endpoint classification, public login & health, HTTPS prod | Draft |
+| RD-D01-10 | REQ-D01-13, 14 | Sec 2.2, 3.1 | Audit log structure (LOGIN_SUCCESS/FAILED/LOGOUT), token_version | Draft |
+| RD-D01-11 | REQ-D01-15 | Sec 1.2 | Password policy: min 12 chars, max 72 bytes | Draft |
+| RD-D01-12 | REQ-D01-25..27 | Out of Scope | Forgot password, registration, MFA/2FA excluded | Draft |
 
-> Chỉ ghi Approve / Request changes / Reject khi có quyết định thực tế đúng phiên bản. Template hoặc AI Review PASS không phê duyệt tài liệu sinh ra.
+---
+
+## 9. Review and Human Approval Record
+
+| Target | AI Review | Human Decision | Approver / Timestamp | Evidence / Scope |
+| --- | --- | --- | --- | --- |
+| BD-D01-AUTH v0.2 | Pending Independent Review | Pending | Pending | Incorporates FIND-01 to FIND-06 & QA-D01-23 updates |

@@ -28,6 +28,8 @@ execution:
   # Free Tier quota estimates (adjust per actual limits)
   quota_rpm: 15
   quota_tpm: 250000
+  # M4: Maximum FIX loop iterations for Code/Test failures
+  max_fix_loops: 3
 
 security:
   workspace_root: ".."

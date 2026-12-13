@@ -1,5 +1,6 @@
 """SDLC Agent MVP - Main Agent Class."""
 import asyncio
+import re
 import sys
 from pathlib import Path
 from typing import Optional
@@ -19,9 +20,13 @@ from routing.standard_loader import StandardLoader
 
 
 class SDLCBaseAgent:
-    """Single Agent with MVP Standard routing and execution control."""
+    """Single Agent with MVP Standard routing and execution control.
 
-    def __init__(self, config: Optional[AgentConfig] = None, repo_root: Optional[Path] = None):
+    M7.1: Added use_real_llm flag to enable real ADK/Gemini calls
+    (default: False for test isolation; set True for demo/validation).
+    """
+
+    def __init__(self, config: Optional[AgentConfig] = None, repo_root: Optional[Path] = None, use_real_llm: bool = False):
         if config is None:
             config = load_config()
         if repo_root is None:
@@ -29,6 +34,7 @@ class SDLCBaseAgent:
 
         self.config = config
         self.repo_root = repo_root.resolve()
+        self.use_real_llm = use_real_llm
 
         # Initialize components
         self.session = SessionManager(
@@ -37,8 +43,8 @@ class SDLCBaseAgent:
         )
 
         api_key = get_gemini_api_key()
-        # Allow test mode without API key
-        test_mode = api_key is None or api_key == "test-key"
+        # Allow test mode without API key when use_real_llm=False
+        test_mode = (api_key is None or api_key == "test-key") and not use_real_llm
         if test_mode:
             api_key = "test-key"  # Dummy key for testing
 
@@ -87,6 +93,8 @@ class SDLCBaseAgent:
 
         M2.4: Uses ADK persistent session for multi-turn conversation history.
         include_history=True enables conversation context via ADK session service.
+
+        M4: Adds FIX loop for Code/Test tasks (bounded retry on build/test failures).
         """
 
         # 1. Verify scope
@@ -126,14 +134,21 @@ class SDLCBaseAgent:
             )
 
         # 6. Execute with bounded LLM calls (multi-turn history + tools enabled)
-        # M2.5: Enable all 4 custom tools
-        available_tools = ['list_files', 'read_file', 'search_files', 'load_standard']
-        result = await self.executor.execute(
-            prompt=prompt,
-            system_instruction=None,  # System instruction is in agent.instruction via ADK session
-            include_history=True,     # Enable multi-turn via ADK InMemorySessionService
-            tools=available_tools,    # M2.5: Enable custom tools
-        )
+        # M2.5: Enable all 4 custom tools; M3: add save_document; M4: add code_tool, test_tool; M6: add ci_cd_tool
+        available_tools = ['list_files', 'read_file', 'search_files', 'load_standard', 'save_document', 'code_tool', 'test_tool', 'ci_cd_tool']
+
+        # Determine if this is a Code/Test task that should use FIX loop
+        is_code_test_task = self._is_code_or_test_task(task)
+
+        if is_code_test_task:
+            result = await self._run_with_fix_loop(task, prompt, available_tools)
+        else:
+            result = await self.executor.execute(
+                prompt=prompt,
+                system_instruction=None,
+                include_history=True,
+                tools=available_tools,
+            )
 
         # 7. Add to local session history (for summary/caching)
         self.session.add_turn("user", task)
@@ -147,6 +162,91 @@ class SDLCBaseAgent:
             result.content = self.security.sanitize_output(result.content)
 
         return result
+
+    def _is_code_or_test_task(self, task: str) -> bool:
+        """Check if task is a Code or Test type that should use FIX loop."""
+        import re
+        task_lower = task.lower()
+        code_keywords = ['code', 'implement', 'develop', 'write code', 'test case', 'test cases', 'unit test', 'unit tests']
+        test_keywords = ['test', 'run test', 'execute test']
+        return any(re.search(r'\b' + re.escape(kw) + r'\b', task_lower) for kw in code_keywords + test_keywords)
+
+    async def _run_with_fix_loop(self, task: str, prompt: str, available_tools: list[str]) -> AgentResult:
+        """Run Code/Test task with bounded FIX loop on failures.
+
+        M4: Bounded retry loop (max_fix_loops) for build/test/lint failures.
+        """
+        max_fix_loops = self.config.execution.max_fix_loops
+        current_prompt = prompt
+        last_result = None
+
+        for attempt in range(max_fix_loops + 1):  # +1 for initial attempt
+            result = await self.executor.execute(
+                prompt=current_prompt,
+                system_instruction=None,
+                include_history=True,
+                tools=available_tools,
+            )
+            last_result = result
+
+            # If success, return immediately
+            if result.success:
+                return result
+
+            # If not a Code/Test task error (e.g., quota, scope), don't enter FIX loop
+            if result.execution_result in (ExecutionResult.QUOTA_EXCEEDED, ExecutionResult.ERROR):
+                # Check if error is fixable (build/test/lint failure)
+                if not self._is_fixable_error(result.error or result.content):
+                    return result
+
+            # Prepare fix prompt for next iteration
+            if attempt < max_fix_loops:
+                fix_prompt = self._build_fix_prompt(task, result, attempt + 1)
+                current_prompt = fix_prompt
+                # Continue loop to retry with fix
+
+        # Exhausted all fix attempts
+        return AgentResult(
+            success=False,
+            content=last_result.content if last_result else "",
+            error=f"FIX loop exhausted after {max_fix_loops} attempts. Last error: {last_result.error if last_result else 'unknown'}",
+            execution_result=ExecutionResult.MAX_RETRIES,
+            usage=last_result.usage if last_result else None,
+            retries=max_fix_loops,
+        )
+
+    def _is_fixable_error(self, error_text: str) -> bool:
+        """Check if error is a build/test/lint failure that FIX loop can address."""
+        if not error_text:
+            return False
+        error_lower = error_text.lower()
+        fixable_patterns = [
+            'compilation failed', 'compile error', 'build failed',
+            'test failed', 'test failure', 'tests failed',
+            'lint error', 'lint failed', 'style error',
+            'cannot find symbol', 'unresolved reference',
+            'import error', 'missing import',
+            'syntax error', 'type mismatch',
+            'assertion failed', 'expected.*but was',
+        ]
+        return any(re.search(pattern, error_lower) for pattern in fixable_patterns)
+
+    def _build_fix_prompt(self, original_task: str, failed_result: AgentResult, attempt: int) -> str:
+        """Build prompt for FIX loop iteration."""
+        error_info = failed_result.error or failed_result.content or "Unknown error"
+        return f"""TASK: {original_task} (FIX attempt {attempt})
+
+PREVIOUS ATTEMPT FAILED:
+{error_info}
+
+INSTRUCTIONS:
+- Analyze the error above
+- Use code_tool to fix the source code
+- Use test_tool to verify the fix
+- Do not change the overall approach unless the error indicates a fundamental design issue
+- Follow MVP Standard rules strictly
+- No guessing; source all claims to approved documents
+"""
 
     def reset_session(self) -> None:
         """Reset both local session and ADK executor session for new conversation."""
@@ -202,16 +302,105 @@ class SDLCBaseAgent:
     def _has_human_approval_evidence(self, gate_type: str) -> bool:
         """Check for Human Approval evidence for a gate type.
 
-        In MVP, this would check for approval records in ai/approvals/.
-        For now, returns False to enforce gate blocking behavior.
-        Real implementation would verify approval records exist with:
-        - Exact artifact ID/version
-        - Approver name
-        - Timestamp + timezone
-        - Evidence link to review report
+        M3 (PLAN-M3-DESIGN §3/§4.1): read-only verification of approval
+        records in ``ai/approvals/`` against the Human Approval Contract.
+        A record counts only when ALL of the following hold (fail-closed):
+        - All 7 fields present and not ``Pending``: Stage/Scope/Version,
+          Approver, Timestamp + Timezone, Decision, Review Link, Evidence,
+          Exact Version/Scope.
+        - Decision is an explicit APPROVE.
+        - Timestamp contains a real date and a timezone token.
+        - Review Link points to a file that exists in the repo.
+        - Stage/Scope matches the keyword mapping for ``gate_type``.
+
+        Approval is never inferred from silence, CI, an AI review PASS or
+        a self-check (MVP Rules Item 3). Read-only: this never creates or
+        modifies approval records.
         """
-        # MVP: enforce gate blocking by default
-        # Future: check ai/approvals/ for matching approval record
+        import re
+
+        approvals_dir = self.repo_root / "ai" / "approvals"
+        if not approvals_dir.is_dir():
+            return False
+
+        def field_value(fields: dict, *names: str):
+            for name in names:
+                if name in fields:
+                    return fields[name]
+            return None
+
+        def is_filled(value) -> bool:
+            return bool(value) and value.strip().lower() not in ("", "pending", "n/a", "none")
+
+        def scope_matches(scope_text: str) -> bool:
+            s = scope_text.lower()
+            if gate_type == 'analysis':
+                return ('analysis' in s
+                        or ('requirement' in s and ('q&a' in s or re.search(r'\bqa\b', s))))
+            if gate_type == 'requirement':
+                return ('requirement approval' in s
+                        or bool(re.search(r'\brd\b', s)))
+            if gate_type == 'design':
+                return ('design' in s
+                        or bool(re.search(r'\b(bd|dd)\b', s)))
+            if gate_type == 'code_test':
+                return ('code/test' in s or 'code_test' in s
+                        or ('code' in s and 'test' in s))
+            return False
+
+        for path in sorted(approvals_dir.glob("*.md")):
+            try:
+                text = path.read_text(encoding='utf-8', errors='replace')
+            except OSError:
+                continue
+
+            # Parse simple markdown table rows: | Field | Value |
+            fields: dict[str, str] = {}
+            for m in re.finditer(r'^\|\s*\**([^|*]+?)\**\s*\|\s*([^|]*?)\s*\|', text, re.MULTILINE):
+                key = m.group(1).strip().lower()
+                fields.setdefault(key, m.group(2).strip())
+
+            stage_scope = field_value(fields, 'stage / scope / version', 'stage/scope/version',
+                                      'stage / scope', 'scope')
+            approver = field_value(fields, 'approver')
+            timestamp = field_value(fields, 'timestamp + timezone', 'timestamp')
+            decision = field_value(fields, 'decision')
+            review_link = field_value(fields, 'review link', 'review')
+            evidence = field_value(fields, 'evidence')
+            exact_scope = field_value(fields, 'exact version / scope', 'exact version/scope',
+                                      'exact version', 'version / scope')
+
+            required = [stage_scope, approver, timestamp, decision, review_link, evidence, exact_scope]
+            if not all(is_filled(v) for v in required):
+                continue
+
+            # Explicit APPROVE decision (not Request Changes / Reject / Pending)
+            if not re.search(r'\bAPPROVE\b', decision, re.IGNORECASE):
+                continue
+            if re.search(r'\b(request changes|reject)', decision, re.IGNORECASE):
+                continue
+
+            # Real date + timezone token
+            if not re.search(r'\d{4}-\d{2}-\d{2}', timestamp):
+                continue
+            if not re.search(r'\b(asia/tokyo|utc|gmt|[+-]\d{2}:?\d{2})\b', timestamp, re.IGNORECASE):
+                continue
+
+            # Review link must resolve to an existing file in the repo
+            link = review_link.strip().strip('*`').strip()
+            link_path = (self.repo_root / link)
+            if not link_path.is_file():
+                # Tolerate trailing text after the path token
+                token = link.split()[0].strip('*`,;') if link.split() else ''
+                if not token or not (self.repo_root / token).is_file():
+                    continue
+
+            # Scope must match the requested gate
+            if not scope_matches(f"{stage_scope} {exact_scope}"):
+                continue
+
+            return True
+
         return False
 
     def _build_prompt(self, task: str, task_sections: list[str]) -> str:
@@ -261,15 +450,6 @@ class SDLCBaseAgent:
     async def get_adk_session_history(self) -> list:
         """Get ADK session conversation history (for inspection/debugging)."""
         return await self.executor.get_session_history()
-
-    def reset_session(self) -> None:
-        """Reset both local session and ADK executor session for new conversation."""
-        self.session.clear()
-        # Re-add system prompt after clear
-        system_prompt = self.mvp_context.get_system_prompt()
-        self.session.add_system_message(system_prompt)
-        # Reset ADK executor session (creates new session on next execute)
-        self.executor.reset_session()
 
 
 async def main():

@@ -27,3 +27,5 @@ Thumbs.db
 tree-*.txt
 PR_BODY.md
 ssm-input.json
+# Local Python virtual environment
+/agent/.venv/

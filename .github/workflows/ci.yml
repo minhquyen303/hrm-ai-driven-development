@@ -5,6 +5,7 @@ on:
     branches: [chore/setup-ci, main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -78,6 +79,12 @@ jobs:
           cache: 'maven'
           cache-dependency-path: backend/pom.xml
 
+      - name: Generate ephemeral test signing key
+        run: |
+          KEY=$(openssl rand -hex 32)
+          echo "::add-mask::$KEY"
+          echo "JWT_SECRET=$KEY" >> "$GITHUB_ENV"
+
       - name: Build, Unit Tests, Integration Tests, and Verify
         run: ./mvnw -B -ntp clean verify -Pintegration
         env:
@@ -105,6 +112,9 @@ jobs:
           echo "DB_PORT=5432" >> $GITHUB_ENV
           echo "BACKEND_PORT=8080" >> $GITHUB_ENV
           echo "FRONTEND_PORT=5173" >> $GITHUB_ENV
+          KEY=$(openssl rand -hex 32)
+          echo "::add-mask::$KEY"
+          echo "JWT_SECRET=$KEY" >> "$GITHUB_ENV"
 
       - name: Verify Docker version
         run: docker version

@@ -1,5 +1,7 @@
 package com.hrm.platform.health;
 
+import com.hrm.authentication.repository.AccountRepository;
+import com.hrm.authentication.service.JwtService;
 import com.hrm.config.SecurityConfiguration;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -21,6 +23,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class HealthControllerTest {
     @Autowired MockMvc mvc;
     @MockitoBean HealthEndpoint healthEndpoint;
+    @MockitoBean JwtService jwtService;
+    @MockitoBean AccountRepository accountRepository;
 
     @Test
     void anonymousHealthIsUpWithoutDetails() throws Exception {
@@ -41,10 +45,10 @@ class HealthControllerTest {
     @Test
     void otherPathsAndMethodsAreDenied() throws Exception {
         for (String path : new String[]{"/api/employees", "/actuator/health", "/actuator", "/login", "/api/health/"}) {
-            mvc.perform(get(path)).andExpect(status().isForbidden());
+            mvc.perform(get(path)).andExpect(status().isUnauthorized());
         }
-        mvc.perform(post("/api/health").with(csrf())).andExpect(status().isForbidden());
-        mvc.perform(head("/api/health")).andExpect(status().isForbidden());
-        mvc.perform(options("/api/health")).andExpect(status().isForbidden());
+        mvc.perform(post("/api/health").with(csrf())).andExpect(status().isUnauthorized());
+        mvc.perform(head("/api/health")).andExpect(status().isUnauthorized());
+        mvc.perform(options("/api/health")).andExpect(status().isUnauthorized());
     }
 }
