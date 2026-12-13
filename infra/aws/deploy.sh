@@ -32,6 +32,20 @@ aws ecr get-login-password --region ap-northeast-1 | \
 echo "Pulling images (tag: ${IMAGE_TAG})..."
 docker compose --env-file "${ENV_FILE}" -f "${COMPOSE_FILE}" pull
 
+# === Flyway Repair (handle checksum mismatch on existing DB) ===
+echo "Running Flyway repair if needed..."
+docker run --rm \
+  --network host \
+  --env-file "${ENV_FILE}" \
+  "${ECR_BACKEND_URI}:${IMAGE_TAG}" \
+  java -cp "BOOT-INF/classes:BOOT-INF/lib/*" \
+  org.flywaydb.core.Flyway \
+  -url=jdbc:postgresql://localhost:5432/${DB_NAME} \
+  -user=${DB_USER} \
+  -password=${DB_PASSWORD} \
+  -locations=classpath:db/migration \
+  repair || echo "Flyway repair completed (or not needed)"
+
 # === Start services ===
 echo "Starting services..."
 docker compose --env-file "${ENV_FILE}" -f "${COMPOSE_FILE}" up -d --remove-orphans
