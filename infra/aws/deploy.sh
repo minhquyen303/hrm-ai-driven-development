@@ -32,10 +32,26 @@ aws ecr get-login-password --region ap-northeast-1 | \
 echo "Pulling images (tag: ${IMAGE_TAG})..."
 docker compose --env-file "${ENV_FILE}" -f "${COMPOSE_FILE}" pull
 
+# === Start DB first and wait for healthy ===
+echo "Starting database..."
+docker compose --env-file "${ENV_FILE}" -f "${COMPOSE_FILE}" up -d db
+
+echo "Waiting for database to be healthy (max 60s)..."
+for i in {1..12}; do
+  DB_CID=$(docker compose --env-file "${ENV_FILE}" -f "${COMPOSE_FILE}" ps -q db 2>/dev/null || true)
+  DB_STATUS=$(docker inspect -f '{{.State.Health.Status}}' "${DB_CID}" 2>/dev/null || echo "starting")
+  echo "DB check $i/12: ${DB_STATUS}"
+  if [[ "${DB_STATUS}" == "healthy" ]]; then
+    echo "Database is healthy"
+    break
+  fi
+  sleep 5
+done
+
 # === Flyway Repair (handle checksum mismatch on existing DB) ===
 echo "Running Flyway repair if needed..."
 docker run --rm \
-  --network host \
+  --network container:hrm-demo-db-1 \
   --env-file "${ENV_FILE}" \
   "${ECR_BACKEND_URI}:${IMAGE_TAG}" \
   java -cp "BOOT-INF/classes:BOOT-INF/lib/*" \
@@ -46,9 +62,9 @@ docker run --rm \
   -locations=classpath:db/migration \
   repair || echo "Flyway repair completed (or not needed)"
 
-# === Start services ===
-echo "Starting services..."
-docker compose --env-file "${ENV_FILE}" -f "${COMPOSE_FILE}" up -d --remove-orphans
+# === Start backend and frontend ===
+echo "Starting backend and frontend..."
+docker compose --env-file "${ENV_FILE}" -f "${COMPOSE_FILE}" up -d backend frontend
 
 # === Wait for health checks (dynamic container IDs) ===
 echo "Waiting for health checks (max 180s)..."
