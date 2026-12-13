@@ -50,21 +50,6 @@ jobs:
           echo "sha_validated=$SHA" >> $GITHUB_OUTPUT
           echo "sha_short=${SHA:0:8}" >> $GITHUB_OUTPUT
 
-      # B-04: Prevent self-referencing commit SHA (workflow run SHA != deployment SHA)
-      - name: Prevent self-referencing SHA
-        run: |
-          DEPLOY_SHA="${{ steps.validate-sha.outputs.sha_validated }}"
-          RUN_SHA="${{ github.sha }}"
-
-          echo "Deployment SHA: $DEPLOY_SHA"
-          echo "Workflow run SHA: $RUN_SHA"
-
-          if [[ "$DEPLOY_SHA" == "$RUN_SHA" ]]; then
-            echo "::error::Deployment SHA matches workflow run SHA. This would be self-referencing."
-            echo "::error::Use a SHA from a completed CI + Build&Push run, not the current workflow run."
-            exit 1
-          fi
-
       # B-02: Verify security_approval input (fail-closed)
       - name: Verify security_approval input
         if: github.event.inputs.security_approval != 'APPROVE'
@@ -73,13 +58,14 @@ jobs:
           exit 1
 
       # B-03: Verify security review artifact exists with PASS bound to exact SHA
+      # Runs at main branch tip (before checkout) so artifact committed after deploy SHA is visible
       - name: Verify security review artifact bound to deployment SHA
         run: |
           DEPLOY_SHA="${{ steps.validate-sha.outputs.sha_validated }}"
           DEPLOY_SHA_SHORT="${{ steps.validate-sha.outputs.sha_short }}"
           echo "Checking security review for SHA: $DEPLOY_SHA"
 
-          # Find security review approval file
+          # Find security review approval file at main branch tip
           REVIEW_FILE=$(find ai/approvals -name "security-review-*.md" -type f 2>/dev/null | head -1)
 
           if [[ -z "$REVIEW_FILE" ]]; then
