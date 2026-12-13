@@ -82,8 +82,8 @@ jobs:
 
           echo "Found security review: $REVIEW_FILE"
 
-          # Verify it contains PASS (not BLOCKED or other)
-          if ! grep -q "Status: PASS" "$REVIEW_FILE"; then
+          # Verify it contains PASS (not BLOCKED or other) — matches "Status: PASS" or "**Status:** PASS"
+          if ! grep -q "Status:.*PASS" "$REVIEW_FILE"; then
             echo "::error::Security review does not have PASS status"
             cat "$REVIEW_FILE"
             exit 1
