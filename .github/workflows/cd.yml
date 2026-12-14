@@ -74,11 +74,11 @@ jobs:
           DEPLOY_SHA_SHORT="${{ steps.validate-sha.outputs.sha_short }}"
           echo "Checking security review for SHA: $DEPLOY_SHA"
 
-          # Find security review approval file at main branch tip
-          REVIEW_FILE=$(find ai/approvals -name "security-review-*.md" -type f 2>/dev/null | head -1)
+          # Select the security review for the exact validated deployment SHA
+          REVIEW_FILE="ai/approvals/security-review-${DEPLOY_SHA}.md"
 
-          if [[ -z "$REVIEW_FILE" ]]; then
-            echo "::error::No security review found in ai/approvals/security-review-*.md"
+          if [[ ! -f "$REVIEW_FILE" ]]; then
+            echo "::error::No security review found for deployment SHA: $DEPLOY_SHA"
             exit 1
           fi
 
