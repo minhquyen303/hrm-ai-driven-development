@@ -1,5 +1,6 @@
 name: CD Deploy Demo
 
+# Security review artifact for SHA 7d018d2a834db7810f8a3570bdbb6eb175f8eba7 added 2026-12-14
 on:
   workflow_dispatch:
     inputs:
