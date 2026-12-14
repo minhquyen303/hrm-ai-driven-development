@@ -1,0 +1,13 @@
+﻿# Opt in only for databases with the original skeleton V1 history.
+# Default/fresh d01 migrations remain selected by application.yml.
+spring:
+  flyway:
+    locations: classpath:db/migration/demo-legacy
+    baseline-on-migrate: false
+    validate-on-migrate: true
+    clean-disabled: true
+# No SQL placeholder seed in this location. DemoSeedService alone seeds
+# when DEMO_ACCOUNTS_ENABLED=true and passwords are supplied securely.
+demo:
+  accounts:
+    enabled: ${DEMO_ACCOUNTS_ENABLED:false}
