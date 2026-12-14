@@ -48,7 +48,7 @@ for i in {1..12}; do
   sleep 5
 done
 
-# Never rewrite migration history. The legacy pipeline V1 is incompatible with D01 V1.
+# Never rewrite migration history. Legacy V1 requires the approved demo-legacy path.
 if [[ "${DB_STATUS}" != "healthy" ]]; then
   echo "ERROR: Database did not become healthy; deployment stopped."
   exit 1
@@ -56,8 +56,19 @@ fi
 LEGACY_V1=$(docker exec "${DB_CID}" psql -U "${DB_USER}" -d "${DB_NAME}" -At -v ON_ERROR_STOP=1 \
   -c "SELECT count(*) FROM flyway_schema_history WHERE version = '1' AND script = 'V1__verify_migration_pipeline.sql';")
 if [[ "${LEGACY_V1}" != "0" ]]; then
-  echo "ERROR: Legacy Flyway V1 conflicts with D01 V1. Backup/restore verification and approved forward migration required; no repair performed."
-  exit 1
+  # Resolve the actual backend profile; fail closed for incompatible migration paths.
+  if ! docker compose --env-file "${ENV_FILE}" -f "${COMPOSE_FILE}" config --format json | \
+    jq -e '.services.backend.environment.SPRING_PROFILES_ACTIVE == "demo-legacy"' >/dev/null; then
+    echo "ERROR: Legacy Flyway V1 requires the approved demo-legacy backend profile."
+    exit 1
+  fi
+  VALID_LEGACY_V1=$(docker exec "${DB_CID}" psql -U "${DB_USER}" -d "${DB_NAME}" -At -v ON_ERROR_STOP=1 \
+    -c "SELECT count(*) FROM flyway_schema_history WHERE version = '1' AND script = 'V1__verify_migration_pipeline.sql' AND checksum = -1621213858 AND success = true;")
+  if [[ "${LEGACY_V1}" != "1" || "${VALID_LEGACY_V1}" != "1" ]]; then
+    echo "ERROR: Legacy Flyway V1 checksum/status mismatch; no repair performed."
+    exit 1
+  fi
+  echo "Approved legacy V1 verified; demo-legacy Flyway validation remains required."
 fi
 
 # === Start backend and frontend ===
