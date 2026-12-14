@@ -3,8 +3,8 @@
 set -euo pipefail
 
 # === Config ===
-COMPOSE_FILE="compose.demo.yml"
-ENV_FILE=".env.runtime"
+COMPOSE_FILE="${COMPOSE_FILE:-compose.demo.yml}"
+ENV_FILE="${ENV_FILE:-.env.runtime}"
 
 # Verify .env.runtime exists and has IMAGE_TAG
 if [[ ! -f "${ENV_FILE}" ]]; then
@@ -32,23 +32,37 @@ aws ecr get-login-password --region ap-northeast-1 | \
 echo "Pulling images (tag: ${IMAGE_TAG})..."
 docker compose --env-file "${ENV_FILE}" -f "${COMPOSE_FILE}" pull
 
-# === Flyway Repair (handle checksum mismatch on existing DB) ===
-echo "Running Flyway repair if needed..."
-docker run --rm \
-  --network host \
-  --env-file "${ENV_FILE}" \
-  "${ECR_BACKEND_URI}:${IMAGE_TAG}" \
-  java -cp "BOOT-INF/classes:BOOT-INF/lib/*" \
-  org.flywaydb.core.Flyway \
-  -url=jdbc:postgresql://localhost:5432/${DB_NAME} \
-  -user=${DB_USER} \
-  -password=${DB_PASSWORD} \
-  -locations=classpath:db/migration \
-  repair || echo "Flyway repair completed (or not needed)"
+# === Start DB first and wait for healthy ===
+echo "Starting database..."
+docker compose --env-file "${ENV_FILE}" -f "${COMPOSE_FILE}" up -d db
 
-# === Start services ===
-echo "Starting services..."
-docker compose --env-file "${ENV_FILE}" -f "${COMPOSE_FILE}" up -d --remove-orphans
+echo "Waiting for database to be healthy (max 60s)..."
+for i in {1..12}; do
+  DB_CID=$(docker compose --env-file "${ENV_FILE}" -f "${COMPOSE_FILE}" ps -q db 2>/dev/null || true)
+  DB_STATUS=$(docker inspect -f '{{.State.Health.Status}}' "${DB_CID}" 2>/dev/null || echo "starting")
+  echo "DB check $i/12: ${DB_STATUS}"
+  if [[ "${DB_STATUS}" == "healthy" ]]; then
+    echo "Database is healthy"
+    break
+  fi
+  sleep 5
+done
+
+# Never rewrite migration history. The legacy pipeline V1 is incompatible with D01 V1.
+if [[ "${DB_STATUS}" != "healthy" ]]; then
+  echo "ERROR: Database did not become healthy; deployment stopped."
+  exit 1
+fi
+LEGACY_V1=$(docker exec "${DB_CID}" psql -U "${DB_USER}" -d "${DB_NAME}" -At -v ON_ERROR_STOP=1 \
+  -c "SELECT count(*) FROM flyway_schema_history WHERE version = '1' AND script = 'V1__verify_migration_pipeline.sql';")
+if [[ "${LEGACY_V1}" != "0" ]]; then
+  echo "ERROR: Legacy Flyway V1 conflicts with D01 V1. Backup/restore verification and approved forward migration required; no repair performed."
+  exit 1
+fi
+
+# === Start backend and frontend ===
+echo "Starting backend and frontend..."
+docker compose --env-file "${ENV_FILE}" -f "${COMPOSE_FILE}" up -d backend frontend
 
 # === Wait for health checks (dynamic container IDs) ===
 echo "Waiting for health checks (max 180s)..."
@@ -77,8 +91,7 @@ if [[ "${HEALTHY}" != "true" ]]; then
   echo "=== TIMEOUT: Services not healthy after 180s ==="
   echo "--- Container Status ---"
   docker compose --env-file "${ENV_FILE}" -f "${COMPOSE_FILE}" ps
-  echo "--- Recent Logs (tail 100) ---"
-  docker compose --env-file "${ENV_FILE}" -f "${COMPOSE_FILE}" logs --tail 100 --no-color
+  echo "Application logs withheld; inspect securely on host."
   exit 1
 fi
 
@@ -89,8 +102,7 @@ echo "=== Verifying HTTP endpoints ==="
 BE_HEALTH=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1/api/health || echo "000")
 if [[ "${BE_HEALTH}" != "200" ]]; then
   echo "ERROR: Backend health endpoint returned ${BE_HEALTH}, expected 200"
-  echo "Backend logs:"
-  docker compose --env-file "${ENV_FILE}" -f "${COMPOSE_FILE}" logs --tail 50 backend
+  echo "Application logs withheld; inspect securely on host."
   exit 1
 fi
 echo "Backend /api/health: HTTP 200 OK"
